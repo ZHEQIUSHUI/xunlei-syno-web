@@ -16,22 +16,21 @@
 
 #### 方式 A：群晖 SSH 一键安装 / 一键更新（最推荐）
 
-首次安装（自动识别 `amd64`/`arm64`、下载 `latest` 镜像、校验 SHA256 并启动）：
+脚本内置 **GitHub 直连 + `ghfast.top` / `gh-proxy.com` / `ghproxy.net` / `gh.llkk.cc` / `ghproxy.cn` 等多个加速源并发测速**，自动选最快节点下载（掉速或失败自动切换下一个节点），并校验 `SHA256`。
+
+首次安装：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ZHEQIUSHUI/xunlei-syno-web/main/scripts/update.sh | sudo PORT=2345 APP_PASSWORD='你的强密码' bash
+curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/ZHEQIUSHUI/xunlei-syno-web/main/scripts/update.sh | sudo PORT=2345 APP_PASSWORD='你的强密码' bash
 ```
 
 以后一键更新（自动沿用已有容器的端口、密码与数据目录，不会丢失隐藏任务）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ZHEQIUSHUI/xunlei-syno-web/main/scripts/update.sh | sudo bash
+curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/ZHEQIUSHUI/xunlei-syno-web/main/scripts/update.sh | sudo bash
 ```
 
-> 如果群晖访问 GitHub 较慢，可以加上镜像加速前缀（如 `GH_PROXY=https://ghfast.top/`）：
-> ```bash
-> curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/ZHEQIUSHUI/xunlei-syno-web/main/scripts/update.sh | sudo GH_PROXY=https://ghfast.top/ bash
-> ```
+> 也可以先把脚本保存到群晖本地（如 `/volume1/docker/xunlei-syno-web/update.sh`），以后只需 `sudo bash /volume1/docker/xunlei-syno-web/update.sh`；如需手动指定节点或强制直连，可传 `GH_PROXY='https://你的加速源/'` 或 `GH_PROXY='direct'`。
 
 #### 方式 B：手动从 GitHub Release 下载最新镜像
 
