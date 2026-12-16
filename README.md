@@ -14,7 +14,26 @@
 
 ### 1. 获取镜像并启动
 
-#### 方式 A：直接从 GitHub Release 下载最新镜像（推荐）
+#### 方式 A：群晖 SSH 一键安装 / 一键更新（最推荐）
+
+首次安装（自动识别 `amd64`/`arm64`、下载 `latest` 镜像、校验 SHA256 并启动）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ZHEQIUSHUI/xunlei-syno-web/main/scripts/update.sh | sudo PORT=2345 APP_PASSWORD='你的强密码' bash
+```
+
+以后一键更新（自动沿用已有容器的端口、密码与数据目录，不会丢失隐藏任务）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ZHEQIUSHUI/xunlei-syno-web/main/scripts/update.sh | sudo bash
+```
+
+> 如果群晖访问 GitHub 较慢，可以加上镜像加速前缀（如 `GH_PROXY=https://ghfast.top/`）：
+> ```bash
+> curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/ZHEQIUSHUI/xunlei-syno-web/main/scripts/update.sh | sudo GH_PROXY=https://ghfast.top/ bash
+> ```
+
+#### 方式 B：手动从 GitHub Release 下载最新镜像
 
 每次代码推送到 `main` 分支，GitHub Actions 会自动编译测试并覆盖更新 [`latest` Release](https://github.com/ZHEQIUSHUI/xunlei-syno-web/releases/tag/latest)：
 
@@ -26,7 +45,7 @@
 docker compose up -d --no-build
 ```
 
-#### 方式 B：本地自行构建
+#### 方式 C：本地自行构建
 
 编辑 `docker-compose.yml`，将 `APP_PASSWORD` 改为你的访问密码，然后在项目目录运行：
 

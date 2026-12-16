@@ -54,6 +54,7 @@ jobs:
           done
 
           cp docker-compose.yml dist/docker-compose.yml
+          cp scripts/update.sh dist/update.sh
           (cd dist && sha256sum "${IMAGE_NAME}-amd64.tar" "${IMAGE_NAME}-arm64.tar" > SHA256SUMS.txt)
           ls -lh dist/
 
@@ -100,6 +101,7 @@ jobs:
               "dist/${IMAGE_NAME}-amd64.tar" \
               "dist/${IMAGE_NAME}-arm64.tar" \
               "dist/docker-compose.yml" \
+              "dist/update.sh" \
               "dist/SHA256SUMS.txt" \
               --clobber
           else
@@ -107,6 +109,7 @@ jobs:
               "dist/${IMAGE_NAME}-amd64.tar" \
               "dist/${IMAGE_NAME}-arm64.tar" \
               "dist/docker-compose.yml" \
+              "dist/update.sh" \
               "dist/SHA256SUMS.txt" \
               --title "Latest Docker Image (${SHORT_SHA})" \
               --notes-file dist/release_notes.md \
