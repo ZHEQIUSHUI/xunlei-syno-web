@@ -89,6 +89,7 @@
   async function showApp() {
     $('login-view').classList.add('hidden');
     $('app-view').classList.remove('hidden');
+    syncTopbarHeight();
 
     const params = new URLSearchParams(window.location.search);
     const next = params.get('next');
@@ -276,10 +277,22 @@
     }).join('');
   }
 
+  function syncTopbarHeight() {
+    const topbar = document.querySelector('.topbar');
+    if (topbar) {
+      const h = Math.ceil(topbar.getBoundingClientRect().height);
+      if (h > 0) {
+        document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+      }
+    }
+  }
+
   function updateSelectionBar(visibleList) {
     const count = state.selected.size;
     const allChecked = visibleList.length > 0 && visibleList.every((t) => state.selected.has(t.id));
     $('select-all-checkbox').checked = allChecked;
+    const bar = $('selection-bar');
+    if (bar) bar.classList.toggle('has-selection', count > 0);
 
     if (count > 0) {
       $('selected-indicator').classList.remove('hidden');
@@ -794,12 +807,23 @@
     }
   });
 
+  // Keep sticky controls aligned right under topbar even if topbar wraps on narrow screens
+  const topbarEl = document.querySelector('.topbar');
+  if (topbarEl && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(syncTopbarHeight).observe(topbarEl);
+  }
+  window.addEventListener('resize', syncTopbarHeight);
+
   // Boot
   (async () => {
     try {
       const res = await api('/api/auth/status');
-      if (res.authenticated) await showApp();
-      else showLogin();
+      if (res.authenticated) {
+        await showApp();
+        syncTopbarHeight();
+      } else {
+        showLogin();
+      }
     } catch (_) {
       showLogin();
     }

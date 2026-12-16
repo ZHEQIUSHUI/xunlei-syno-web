@@ -83,57 +83,59 @@
     </div>
 
     <main class="container">
-      <!-- 筛选与搜索栏 -->
-      <section class="toolbar">
-        <div class="tabs" id="phase-tabs">
-          <button class="tab active" data-phase="all">全部 <span class="tab-count" data-count="total">0</span></button>
-          <button class="tab" data-phase="running">下载中 <span class="tab-count" data-count="running">0</span></button>
-          <button class="tab" data-phase="pending">等待中 <span class="tab-count" data-count="pending">0</span></button>
-          <button class="tab" data-phase="paused">已暂停 <span class="tab-count" data-count="paused">0</span></button>
-          <button class="tab" data-phase="complete">已完成 <span class="tab-count" data-count="complete">0</span></button>
-          <button class="tab" data-phase="error">失败 <span class="tab-count" data-count="error">0</span></button>
-        </div>
+      <div class="sticky-controls">
+        <!-- 筛选与搜索栏 -->
+        <section class="toolbar">
+          <div class="tabs" id="phase-tabs">
+            <button class="tab active" data-phase="all">全部 <span class="tab-count" data-count="total">0</span></button>
+            <button class="tab" data-phase="running">下载中 <span class="tab-count" data-count="running">0</span></button>
+            <button class="tab" data-phase="pending">等待中 <span class="tab-count" data-count="pending">0</span></button>
+            <button class="tab" data-phase="paused">已暂停 <span class="tab-count" data-count="paused">0</span></button>
+            <button class="tab" data-phase="complete">已完成 <span class="tab-count" data-count="complete">0</span></button>
+            <button class="tab" data-phase="error">失败 <span class="tab-count" data-count="error">0</span></button>
+          </div>
 
-        <div class="toolbar-controls">
-          <input id="search-input" type="search" class="input-search" placeholder="搜索文件名或链接...">
-          <select id="sort-select" class="select-sm" title="排序方式">
-            <option value="time_desc">最新创建</option>
-            <option value="time_asc">最早创建</option>
-            <option value="progress_desc">进度高→低</option>
-            <option value="size_desc">体积大→小</option>
-            <option value="name_asc">名称 A→Z</option>
-          </select>
-          <select id="refresh-select" class="select-sm" title="自动刷新间隔">
-            <option value="3">每 3 秒</option>
-            <option value="5" selected>每 5 秒</option>
-            <option value="10">每 10 秒</option>
-            <option value="0">手动刷新</option>
-          </select>
-          <button id="btn-refresh" class="btn btn-ghost btn-sm" title="立即刷新">刷新</button>
-        </div>
-      </section>
+          <div class="toolbar-controls">
+            <input id="search-input" type="search" class="input-search" placeholder="搜索文件名或链接...">
+            <select id="sort-select" class="select-sm" title="排序方式">
+              <option value="time_desc">最新创建</option>
+              <option value="time_asc">最早创建</option>
+              <option value="progress_desc">进度高→低</option>
+              <option value="size_desc">体积大→小</option>
+              <option value="name_asc">名称 A→Z</option>
+            </select>
+            <select id="refresh-select" class="select-sm" title="自动刷新间隔">
+              <option value="3">每 3 秒</option>
+              <option value="5" selected>每 5 秒</option>
+              <option value="10">每 10 秒</option>
+              <option value="0">手动刷新</option>
+            </select>
+            <button id="btn-refresh" class="btn btn-ghost btn-sm" title="立即刷新">刷新</button>
+          </div>
+        </section>
 
-      <!-- 批量选择与操作栏 -->
-      <section class="selection-bar">
-        <div class="selection-left">
-          <label class="checkbox-row">
-            <input id="select-all-checkbox" type="checkbox">
-            <span>全选</span>
-          </label>
-          <button id="btn-select-invert" class="btn btn-link btn-sm">反选</button>
-          <button id="btn-select-complete" class="btn btn-link btn-sm">选已完成</button>
-          <button id="btn-select-error" class="btn btn-link btn-sm">选失败</button>
-          <span id="selected-indicator" class="selected-indicator hidden">已选 <strong>0</strong> 项</span>
-        </div>
-        <div id="batch-actions" class="batch-actions hidden">
-          <button class="btn btn-sm btn-secondary" data-batch="resume">开始</button>
-          <button class="btn btn-sm btn-secondary" data-batch="pause">暂停</button>
-          <button class="btn btn-sm btn-secondary" data-batch="retry">重试</button>
-          <button class="btn btn-sm btn-secondary" id="btn-batch-hide" data-batch="hide">隐藏</button>
-          <button class="btn btn-sm btn-primary hidden" id="btn-batch-unhide" data-batch="unhide">取消隐藏</button>
-          <button class="btn btn-sm btn-danger" data-batch="delete">删除</button>
-        </div>
-      </section>
+        <!-- 批量选择与操作栏 -->
+        <section class="selection-bar" id="selection-bar">
+          <div class="selection-left">
+            <label class="checkbox-row">
+              <input id="select-all-checkbox" type="checkbox">
+              <span>全选</span>
+            </label>
+            <button id="btn-select-invert" class="btn btn-link btn-sm">反选</button>
+            <button id="btn-select-complete" class="btn btn-link btn-sm">选已完成</button>
+            <button id="btn-select-error" class="btn btn-link btn-sm">选失败</button>
+            <span id="selected-indicator" class="selected-indicator hidden">已选 <strong>0</strong> 项</span>
+          </div>
+          <div id="batch-actions" class="batch-actions hidden">
+            <button class="btn btn-sm btn-secondary" data-batch="resume">开始</button>
+            <button class="btn btn-sm btn-secondary" data-batch="pause">暂停</button>
+            <button class="btn btn-sm btn-secondary" data-batch="retry">重试</button>
+            <button class="btn btn-sm btn-secondary" id="btn-batch-hide" data-batch="hide">隐藏</button>
+            <button class="btn btn-sm btn-primary hidden" id="btn-batch-unhide" data-batch="unhide">取消隐藏</button>
+            <button class="btn btn-sm btn-danger" data-batch="delete">删除</button>
+          </div>
+        </section>
+      </div>
 
       <!-- 任务列表 -->
       <section id="task-list" class="task-list">

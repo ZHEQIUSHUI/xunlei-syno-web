@@ -182,6 +182,18 @@ html, body {
   padding: 16px 20px 60px;
 }
 
+/* Sticky controls wrapper (keeps tabs/search + batch selection bar pinned while scrolling) */
+.sticky-controls {
+  position: sticky;
+  top: var(--topbar-h, 54px);
+  z-index: 30;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(10px);
+  padding: 12px 0 4px;
+  margin-top: -12px;
+  margin-bottom: 10px;
+}
+
 /* Toolbar */
 .toolbar {
   display: flex;
@@ -189,7 +201,7 @@ html, body {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 .tabs {
   display: flex;
@@ -247,7 +259,14 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.selection-bar.has-selection {
+  border-color: rgba(59, 130, 246, 0.65);
+  background: rgba(22, 34, 58, 0.96);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.55);
 }
 .selection-left, .batch-actions {
   display: flex;
@@ -587,6 +606,21 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
 @media (max-width: 760px) {
   .topbar { padding: 10px 12px; }
   .container { padding: 12px 12px 50px; }
+  .sticky-controls {
+    position: static;
+    padding: 0;
+    margin: 0;
+    background: none;
+    backdrop-filter: none;
+  }
+  .selection-bar {
+    position: sticky;
+    top: var(--topbar-h, 54px);
+    z-index: 30;
+    background: rgba(22, 32, 51, 0.96);
+    backdrop-filter: blur(10px);
+    margin-bottom: 12px;
+  }
   .hide-sm { display: none; }
   .input-search { width: 100%; }
   .toolbar-controls { width: 100%; }
