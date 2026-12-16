@@ -255,9 +255,6 @@
       const msgHTML = t.message ? `<span class="error-text">${escapeHTML(t.message)}</span>` : '';
 
       const actionBtns = [];
-      if (hasAnchor && !isAnchor) {
-        actionBtns.push(`<button class="btn btn-sm btn-range" data-row-act="range" data-id="${escapeHTML(t.id)}" title="选中起点到此任务之间的全部任务">选到这</button>`);
-      }
       if (!t.stale) {
         actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="detail" data-id="${escapeHTML(t.id)}">文件</button>`);
         if (t.phase === 'running' || t.phase === 'pending') {
@@ -307,6 +304,66 @@
           window.scrollBy(0, delta);
         }
       }
+    }
+    updateFloatingRangeButtons();
+  }
+
+  function shortLabel(str, maxLen = 18) {
+    const s = String(str || '');
+    return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
+  }
+
+  function updateFloatingRangeButtons() {
+    const topBtn = $('float-range-top');
+    const botBtn = $('float-range-bottom');
+    if (!topBtn || !botBtn) return;
+
+    const list = filteredTasks();
+    const anchorIdx = state.selected.size > 0 && state.anchorId
+      ? list.findIndex((t) => t.id === state.anchorId)
+      : -1;
+
+    if (anchorIdx === -1 || list.length <= 1) {
+      topBtn.classList.add('hidden');
+      botBtn.classList.add('hidden');
+      return;
+    }
+
+    const stickyEl = document.querySelector('.sticky-controls') || document.querySelector('.topbar');
+    const stickyBottom = stickyEl ? Math.ceil(stickyEl.getBoundingClientRect().bottom) : 140;
+    document.documentElement.style.setProperty('--sticky-bottom', `${stickyBottom}px`);
+
+    const vh = window.innerHeight;
+    const cards = $('task-list').querySelectorAll('.task-card');
+    let firstVisIdx = -1;
+    let lastVisIdx = -1;
+
+    for (let i = 0; i < cards.length; i++) {
+      const rect = cards[i].getBoundingClientRect();
+      if (rect.bottom > stickyBottom + 24 && rect.top < vh - 24) {
+        if (firstVisIdx === -1) firstVisIdx = i;
+        lastVisIdx = i;
+      }
+    }
+
+    if (firstVisIdx !== -1 && firstVisIdx < anchorIdx && list[firstVisIdx]) {
+      const target = list[firstVisIdx];
+      const cnt = anchorIdx - firstVisIdx + 1;
+      topBtn.dataset.targetId = target.id;
+      topBtn.textContent = `↑ 选到这（至 ${shortLabel(target.name)} · 共 ${cnt} 项）`;
+      topBtn.classList.remove('hidden');
+    } else {
+      topBtn.classList.add('hidden');
+    }
+
+    if (lastVisIdx !== -1 && lastVisIdx > anchorIdx && list[lastVisIdx]) {
+      const target = list[lastVisIdx];
+      const cnt = lastVisIdx - anchorIdx + 1;
+      botBtn.dataset.targetId = target.id;
+      botBtn.textContent = `↓ 选到这（至 ${shortLabel(target.name)} · 共 ${cnt} 项）`;
+      botBtn.classList.remove('hidden');
+    } else {
+      botBtn.classList.add('hidden');
     }
   }
 
@@ -1183,12 +1240,37 @@
     }
   });
 
+  $('float-range-top').addEventListener('click', () => {
+    const id = $('float-range-top').dataset.targetId;
+    if (id) selectRangeTo(id);
+  });
+  $('float-range-bottom').addEventListener('click', () => {
+    const id = $('float-range-bottom').dataset.targetId;
+    if (id) selectRangeTo(id);
+  });
+
+  let rangeScrollRaf = null;
+  window.addEventListener('scroll', () => {
+    if (state.selected.size === 0 || !state.anchorId) return;
+    if (rangeScrollRaf) return;
+    rangeScrollRaf = requestAnimationFrame(() => {
+      rangeScrollRaf = null;
+      updateFloatingRangeButtons();
+    });
+  }, { passive: true });
+
   // Keep sticky controls aligned right under topbar even if topbar wraps on narrow screens
   const topbarEl = document.querySelector('.topbar');
   if (topbarEl && typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(syncTopbarHeight).observe(topbarEl);
+    new ResizeObserver(() => {
+      syncTopbarHeight();
+      updateFloatingRangeButtons();
+    }).observe(topbarEl);
   }
-  window.addEventListener('resize', syncTopbarHeight);
+  window.addEventListener('resize', () => {
+    syncTopbarHeight();
+    updateFloatingRangeButtons();
+  });
 
   // Boot
   (async () => {

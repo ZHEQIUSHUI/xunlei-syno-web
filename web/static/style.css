@@ -337,12 +337,41 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
   color: #7dd3fc;
   border: 1px solid rgba(56, 189, 248, 0.45);
 }
-.btn-range {
-  background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
-  border: 1px solid rgba(56, 189, 248, 0.45);
+.float-range {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 38;
+  max-width: min(92vw, 460px);
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #e0f2fe;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
 }
-.btn-range:hover { background: rgba(56, 189, 248, 0.28); color: #e0f2fe; }
+.float-range:hover {
+  background: rgba(14, 116, 144, 0.85);
+  border-color: rgba(125, 211, 252, 0.85);
+}
+.float-range:active {
+  transform: translateX(-50%) scale(0.97);
+}
+.float-range-top {
+  top: calc(var(--sticky-bottom, 155px) + 8px);
+}
+.float-range-bottom {
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
 .path-chip {
   cursor: pointer;
   color: #94a3b8;
