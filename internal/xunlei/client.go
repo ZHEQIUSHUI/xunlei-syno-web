@@ -680,11 +680,12 @@ func (c *Client) DeleteTasks(ctx context.Context, ids []string) error {
 }
 
 type ResourceFile struct {
-	Name       string `json:"name"`
-	FileSize   int64  `json:"file_size"`
-	FileIndex  int    `json:"file_index"`
-	MimeType   string `json:"mime_type"`
-	Selected   bool   `json:"selected"`
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	FileSize  int64  `json:"file_size"`
+	FileIndex int    `json:"file_index"`
+	MimeType  string `json:"mime_type"`
+	Selected  bool   `json:"selected"`
 }
 
 type ParsedResource struct {
@@ -719,6 +720,45 @@ type resourceListResp struct {
 	List   *struct {
 		Resources []rawResourceItem `json:"resources"`
 	} `json:"list"`
+}
+
+type resourceListPageResp struct {
+	List *struct {
+		Resources     []rawResourceItem `json:"resources"`
+		NextPageToken string            `json:"next_page_token"`
+	} `json:"list"`
+}
+
+func flattenResourceFiles(items []rawResourceItem, prefix string, nextIdx *int) []ResourceFile {
+	var out []ResourceFile
+	for _, sf := range items {
+		name := strings.TrimSpace(sf.Name)
+		if name == "" {
+			name = strings.TrimSpace(sf.FileName)
+		}
+		relPath := name
+		if prefix != "" && name != "" {
+			relPath = prefix + "/" + name
+		}
+		if sf.Dir != nil && len(sf.Dir.Resources) > 0 {
+			out = append(out, flattenResourceFiles(sf.Dir.Resources, relPath, nextIdx)...)
+			continue
+		}
+		fi := int(parseFlexibleInt64(sf.FileIndex))
+		if len(bytes.TrimSpace(sf.FileIndex)) == 0 {
+			fi = *nextIdx
+		}
+		*nextIdx++
+		out = append(out, ResourceFile{
+			Name:      name,
+			Path:      relPath,
+			FileSize:  parseFlexibleInt64(sf.FileSize),
+			FileIndex: fi,
+			MimeType:  sf.MimeType,
+			Selected:  true,
+		})
+	}
+	return out
 }
 
 func (c *Client) ParseURL(ctx context.Context, rawURL string) ParsedResource {
@@ -763,19 +803,20 @@ func (c *Client) ParseURL(ctx context.Context, rawURL string) ParsedResource {
 	}
 	if item.Dir != nil && len(item.Dir.Resources) > 0 {
 		res.IsDir = true
-		for idx, sf := range item.Dir.Resources {
-			fi := int(parseFlexibleInt64(sf.FileIndex))
-			if fi == 0 && idx > 0 {
-				fi = idx
+		allRaw := append([]rawResourceItem(nil), item.Dir.Resources...)
+		nextTok := item.Dir.NextPageToken
+		for page := 0; nextTok != "" && resp.ListID != "" && page < 20; page++ {
+			pq := url.Values{}
+			pq.Set("page_token", nextTok)
+			var pageResp resourceListPageResp
+			if err := c.doJSON(ctx, http.MethodGet, "drive/v1/resource/list/"+url.PathEscape(resp.ListID), pq, nil, dev.Space, &pageResp); err != nil || pageResp.List == nil || len(pageResp.List.Resources) == 0 {
+				break
 			}
-			res.SubFiles = append(res.SubFiles, ResourceFile{
-				Name:      sf.Name,
-				FileSize:  parseFlexibleInt64(sf.FileSize),
-				FileIndex: fi,
-				MimeType:  sf.MimeType,
-				Selected:  true,
-			})
+			allRaw = append(allRaw, pageResp.List.Resources...)
+			nextTok = pageResp.List.NextPageToken
 		}
+		idxCounter := 0
+		res.SubFiles = flattenResourceFiles(allRaw, "", &idxCounter)
 		if res.FileCount == 0 {
 			res.FileCount = len(res.SubFiles)
 		}
@@ -954,12 +995,102 @@ type rawDownloadPath struct {
 
 type rawFilesResp struct {
 	Files []struct {
-		ID       string         `json:"id"`
-		Name     string         `json:"name"`
-		Kind     string         `json:"kind"`
-		ParentID string         `json:"parent_id"`
-		Params   map[string]any `json:"params"`
+		ID       string          `json:"id"`
+		Name     string          `json:"name"`
+		Kind     string          `json:"kind"`
+		ParentID string          `json:"parent_id"`
+		Phase    string          `json:"phase"`
+		Size     json.RawMessage `json:"size"`
+		MimeType string          `json:"mime_type"`
+		Params   map[string]any  `json:"params"`
 	} `json:"files"`
+	NextPageToken string `json:"next_page_token"`
+}
+
+// TaskFile represents an individual file or subfolder inside a Xunlei task, including per-file progress.
+type TaskFile struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind"`
+	IsDir        bool   `json:"is_dir"`
+	Size         int64  `json:"size"`
+	DownloadSize int64  `json:"download_size"`
+	Progress     int    `json:"progress"`
+	Phase        string `json:"phase"`
+	MimeType     string `json:"mime_type"`
+	RealPath     string `json:"real_path"`
+}
+
+func (c *Client) ListTaskFiles(ctx context.Context, parentID, space string) ([]TaskFile, error) {
+	if space == "" {
+		dev, err := c.GetDeviceInfo(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		space = dev.Space
+	}
+	var out []TaskFile
+	pageToken := ""
+	for page := 0; page < 30; page++ {
+		q := url.Values{}
+		q.Set("space", space)
+		q.Set("parent_id", parentID)
+		q.Set("limit", "200")
+		if pageToken != "" {
+			q.Set("page_token", pageToken)
+		}
+		var resp rawFilesResp
+		if err := c.doJSON(ctx, http.MethodGet, "drive/v1/files", q, nil, space, &resp); err != nil {
+			return nil, err
+		}
+		for _, f := range resp.Files {
+			sz := parseFlexibleInt64(f.Size)
+			dl := paramInt64(f.Params, "download_size")
+			prog := int(paramInt64(f.Params, "progress"))
+			phase := normalizePhase(f.Phase)
+			if f.Phase == "" {
+				if prog >= 100 {
+					phase = "complete"
+				} else if prog > 0 || dl > 0 {
+					phase = "running"
+				}
+			}
+			if phase == "complete" {
+				prog = 100
+				if dl == 0 && sz > 0 {
+					dl = sz
+				}
+			}
+			if prog == 0 && sz > 0 && dl > 0 {
+				prog = int(dl * 100 / sz)
+			}
+			if prog > 100 {
+				prog = 100
+			}
+			realPath := paramStr(f.Params, "RealPath")
+			if realPath == "" {
+				realPath = paramStr(f.Params, "real_path")
+			}
+			isDir := f.Kind == "drive#folder" || f.Kind == "drive#task"
+			out = append(out, TaskFile{
+				ID:           f.ID,
+				Name:         f.Name,
+				Kind:         f.Kind,
+				IsDir:        isDir,
+				Size:         sz,
+				DownloadSize: dl,
+				Progress:     prog,
+				Phase:        phase,
+				MimeType:     f.MimeType,
+				RealPath:     realPath,
+			})
+		}
+		if resp.NextPageToken == "" {
+			break
+		}
+		pageToken = resp.NextPageToken
+	}
+	return out, nil
 }
 
 func (c *Client) ListDownloadPaths(ctx context.Context) ([]DownloadFolder, error) {

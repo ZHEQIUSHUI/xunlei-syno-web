@@ -126,11 +126,12 @@
           <div class="selection-left">
             <label class="checkbox-row">
               <input id="select-all-checkbox" type="checkbox">
-              <span>全选</span>
+              <span id="select-all-label">全选</span>
             </label>
             <button id="btn-select-invert" class="btn btn-link btn-sm">反选</button>
             <button id="btn-select-complete" class="btn btn-link btn-sm">选已完成</button>
             <button id="btn-select-error" class="btn btn-link btn-sm">选失败</button>
+            <button id="btn-select-clear" class="btn btn-link btn-sm hidden">清空</button>
             <span id="selected-indicator" class="selected-indicator hidden">已选 <strong>0</strong> 项</span>
           </div>
           <div id="batch-actions" class="batch-actions hidden">
@@ -215,6 +216,30 @@
       <div class="modal-footer">
         <button class="btn btn-ghost" data-close="add-modal">关闭</button>
         <button id="btn-submit-create" class="btn btn-primary">批量创建任务</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 任务文件详情弹窗 -->
+  <div id="detail-modal" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2 id="detail-title">任务详情</h2>
+        <button class="modal-close" data-close="detail-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="detail-meta" class="detail-meta"></div>
+        <div class="detail-bar">
+          <div id="detail-breadcrumbs" class="breadcrumbs"></div>
+          <button id="btn-detail-refresh" type="button" class="btn btn-ghost btn-sm">刷新进度</button>
+        </div>
+        <div id="detail-file-list" class="detail-file-list">
+          <div class="empty-state">加载中...</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-detail-copy-url" type="button" class="btn btn-secondary btn-sm hidden">复制下载链接</button>
+        <button class="btn btn-ghost" data-close="detail-modal">关闭</button>
       </div>
     </div>
   </div>

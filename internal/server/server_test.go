@@ -46,6 +46,7 @@ func startMockXunleiSocket(t *testing.T) (string, *mockXunlei, func()) {
 				"id":           "t1",
 				"name":         "ubuntu.iso",
 				"file_name":    "ubuntu.iso",
+				"file_id":      "file_t1",
 				"type":         "user#download-url",
 				"phase":        "PHASE_TYPE_RUNNING",
 				"space":        "dev-space-1",
@@ -179,6 +180,29 @@ func startMockXunleiSocket(t *testing.T) (string, *mockXunlei, func()) {
 		if !checkAuth(w, r) {
 			return
 		}
+		if r.URL.Query().Get("parent_id") == "file_t1" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"files": []any{
+					map[string]any{
+						"id":     "sf1",
+						"name":   "EP01.mkv",
+						"kind":   "drive#file",
+						"size":   "1000000",
+						"phase":  "PHASE_TYPE_COMPLETE",
+						"params": map[string]any{"progress": "100", "download_size": "1000000"},
+					},
+					map[string]any{
+						"id":     "sf2",
+						"name":   "EP02.mkv",
+						"kind":   "drive#file",
+						"size":   "2000000",
+						"phase":  "PHASE_TYPE_RUNNING",
+						"params": map[string]any{"progress": "42", "download_size": "840000"},
+					},
+				},
+			})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"files": []any{}})
 	})
 
@@ -190,6 +214,33 @@ func startMockXunleiSocket(t *testing.T) (string, *mockXunlei, func()) {
 			URLs string `json:"urls"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if strings.Contains(body.URLs, "multibt") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"list_id": "lst_multi",
+				"list": map[string]any{
+					"resources": []any{
+						map[string]any{
+							"name":       "Season1.Pack",
+							"file_name":  "Season1.Pack",
+							"file_size":  "3072",
+							"file_count": "2",
+							"url":        body.URLs,
+							"dir": map[string]any{
+								"resources": []any{
+									map[string]any{"name": "S01E01.mkv", "file_size": "2048", "file_index": "0"},
+									map[string]any{"name": "Subs", "dir": map[string]any{
+										"resources": []any{
+											map[string]any{"name": "S01E01.srt", "file_size": "1024", "file_index": "1"},
+										},
+									}},
+								},
+							},
+						},
+					},
+				},
+			})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"list_id": "lst1",
 			"list": map[string]any{
@@ -471,6 +522,58 @@ func TestEndToEndFlow(t *testing.T) {
 	resp.Body.Close()
 	if len(torRes.Items) != 1 || torRes.Items[0].URL != "magnet:?xt=urn:btih:fromtorrent" {
 		t.Fatalf("unexpected torrent parse result: %+v", torRes.Items)
+	}
+
+	// 7b. Task sub-files and per-file progress
+	resp = authedReq("GET", "/api/tasks/files?task_id=t1", nil, "")
+	var filesRes struct {
+		Files  []xunlei.TaskFile `json:"files"`
+		Source string            `json:"source"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&filesRes)
+	resp.Body.Close()
+	if filesRes.Source != "live" || len(filesRes.Files) != 2 || filesRes.Files[1].Progress != 42 {
+		t.Fatalf("unexpected task files response: %+v", filesRes)
+	}
+
+	// 7c. Multi-file BT parsing (recursive flatten) & partial sub_file_index creation
+	resp = authedReq("POST", "/api/tasks/parse", strings.NewReader(`{"urls":["magnet:?xt=urn:btih:multibt"]}`), "application/json")
+	var multiParse struct {
+		Items []xunlei.ParsedResource `json:"items"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&multiParse)
+	resp.Body.Close()
+	if len(multiParse.Items) != 1 || len(multiParse.Items[0].SubFiles) != 2 || multiParse.Items[0].SubFiles[1].Path != "Subs/S01E01.srt" {
+		t.Fatalf("unexpected multi-file parse: %+v", multiParse.Items)
+	}
+
+	resp = authedReq("POST", "/api/tasks/batch-create", strings.NewReader(`{
+		"items": [{
+			"url": "magnet:?xt=urn:btih:multibt",
+			"name": "Season1.Pack",
+			"file_name": "Season1.Pack",
+			"file_size": 2048,
+			"file_count": 1,
+			"sub_file_index": "0"
+		}],
+		"parent_folder_id": "dir1"
+	}`), "application/json")
+	var partialCreate struct {
+		Succeeded int `json:"succeeded"`
+		Results   []struct {
+			TaskID string `json:"task_id"`
+		} `json:"results"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&partialCreate)
+	resp.Body.Close()
+	if partialCreate.Succeeded != 1 || len(partialCreate.Results) != 1 {
+		t.Fatalf("expected partial sub_file_index creation ok, got %+v", partialCreate)
+	}
+	mock.mu.Lock()
+	createdObj := mock.tasks[partialCreate.Results[0].TaskID]
+	mock.mu.Unlock()
+	if createdObj["params"].(map[string]any)["sub_file_index"] != "0" {
+		t.Fatalf("expected sub_file_index=0 forwarded to xunlei, got %+v", createdObj)
 	}
 
 	// 8. Pause and delete with local files

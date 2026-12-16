@@ -53,6 +53,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/auth/password", s.requireAuth(http.HandlerFunc(s.handleChangePassword)))
 	s.mux.Handle("GET /api/status", s.requireAuth(http.HandlerFunc(s.handleStatus)))
 	s.mux.Handle("GET /api/tasks", s.requireAuth(http.HandlerFunc(s.handleListTasks)))
+	s.mux.Handle("GET /api/tasks/files", s.requireAuth(http.HandlerFunc(s.handleTaskFiles)))
 	s.mux.Handle("POST /api/tasks/parse", s.requireAuth(http.HandlerFunc(s.handleParseURLs)))
 	s.mux.Handle("POST /api/tasks/parse-torrent", s.requireAuth(http.HandlerFunc(s.handleParseTorrents)))
 	s.mux.Handle("POST /api/tasks/batch-create", s.requireAuth(http.HandlerFunc(s.handleBatchCreate)))
@@ -315,6 +316,102 @@ func addToSummary(s *TaskSummary, t xunlei.Task) {
 	case "error":
 		s.Error++
 	}
+}
+
+func (s *Server) handleTaskFiles(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	parentID := strings.TrimSpace(r.URL.Query().Get("parent_id"))
+	space := strings.TrimSpace(r.URL.Query().Get("space"))
+	taskID := strings.TrimSpace(r.URL.Query().Get("task_id"))
+
+	if parentID != "" {
+		files, err := s.xunlei.ListTaskFiles(ctx, parentID, space)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"files": files, "source": "live"})
+		return
+	}
+
+	if taskID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 task_id 或 parent_id"})
+		return
+	}
+
+	tasks, _, err := s.xunlei.ListTasks(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	var target *xunlei.Task
+	for i := range tasks {
+		if tasks[i].ID == taskID {
+			target = &tasks[i]
+			break
+		}
+	}
+	if target == nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "未找到该任务"})
+		return
+	}
+
+	// 1. Live sub-files from Xunlei (includes per-file progress even while downloading)
+	if target.FileID != "" {
+		files, err := s.xunlei.ListTaskFiles(ctx, target.FileID, target.Space)
+		if err == nil && len(files) > 0 {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"task":   target,
+				"files":  files,
+				"source": "live",
+			})
+			return
+		}
+	}
+
+	// 2. Fallback: if multi-file task has no live file_id yet (e.g. pending/error), preview from URL metadata
+	if target.URL != "" && target.TotalFileCount > 1 {
+		parsed := s.xunlei.ParseURL(ctx, target.URL)
+		if parsed.Error == "" && len(parsed.SubFiles) > 0 {
+			files := make([]xunlei.TaskFile, 0, len(parsed.SubFiles))
+			for _, sf := range parsed.SubFiles {
+				files = append(files, xunlei.TaskFile{
+					ID:       "",
+					Name:     sf.Path,
+					Kind:     "drive#file",
+					Size:     sf.FileSize,
+					Progress: target.Progress,
+					Phase:    target.Phase,
+					MimeType: sf.MimeType,
+				})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"task":   target,
+				"files":  files,
+				"source": "preview",
+			})
+			return
+		}
+	}
+
+	// 3. Single-file task fallback
+	single := []xunlei.TaskFile{{
+		ID:           target.FileID,
+		Name:         target.Name,
+		Kind:         "drive#file",
+		Size:         target.FileSize,
+		DownloadSize: target.DownloadSize,
+		Progress:     target.Progress,
+		Phase:        target.Phase,
+		RealPath:     target.RealPath,
+	}}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task":   target,
+		"files":  single,
+		"source": "single",
+	})
 }
 
 func (s *Server) handleParseURLs(w http.ResponseWriter, r *http.Request) {

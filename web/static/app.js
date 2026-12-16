@@ -7,7 +7,9 @@
     refreshSec: 5,
     tasks: [],
     selected: new Set(),
+    anchorId: null,
     parsedItems: [],
+    detail: { task: null, stack: [], files: [], source: '' },
     folders: [],
     preferences: { default_folder_id: '', default_folder_path: '', refresh_seconds: 5 },
     pendingDeleteIds: [],
@@ -169,6 +171,9 @@
       for (const id of [...state.selected]) {
         if (!validIds.has(id)) state.selected.delete(id);
       }
+      if (state.anchorId && !validIds.has(state.anchorId)) {
+        state.anchorId = null;
+      }
 
       const sum = data.summary || {};
       document.querySelectorAll('[data-count]').forEach((el) => {
@@ -196,7 +201,8 @@
       list = list.filter((t) =>
         (t.name || '').toLowerCase().includes(q) ||
         (t.url || '').toLowerCase().includes(q) ||
-        (t.real_path || '').toLowerCase().includes(q)
+        (t.real_path || '').toLowerCase().includes(q) ||
+        (t.parent_folder_path || '').toLowerCase().includes(q)
       );
     }
     list.sort((a, b) => {
@@ -224,20 +230,28 @@
       return;
     }
 
+    const hasAnchor = state.selected.size > 0 && state.anchorId && list.some((t) => t.id === state.anchorId);
+
     container.innerHTML = list.map((t) => {
       const checked = state.selected.has(t.id) ? 'checked' : '';
       const selClass = state.selected.has(t.id) ? 'selected' : '';
       const staleClass = t.stale ? 'stale' : '';
+      const isAnchor = hasAnchor && state.anchorId === t.id;
       const progress = t.progress || 0;
       const speedHTML = t.phase === 'running'
         ? `<span class="speed-text">↓ ${formatBytes(t.speed)}/s${t.speedup_speed > 0 ? ` (+${formatBytes(t.speedup_speed)}/s 加速)` : ''}</span>`
         : '';
       const etaHTML = t.phase === 'running' && t.eta >= 0 ? `<span>剩余 ${formatETA(t.eta)}</span>` : '';
       const pathText = t.real_path || t.parent_folder_path || '';
+      const filterDir = t.parent_folder_path || (pathText.includes('/') ? pathText.slice(0, pathText.lastIndexOf('/')) : pathText);
       const msgHTML = t.message ? `<span class="error-text">${escapeHTML(t.message)}</span>` : '';
 
       const actionBtns = [];
+      if (hasAnchor && !isAnchor) {
+        actionBtns.push(`<button class="btn btn-sm btn-range" data-row-act="range" data-id="${escapeHTML(t.id)}" title="选中起点到此任务之间的全部任务">选到这</button>`);
+      }
       if (!t.stale) {
+        actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="detail" data-id="${escapeHTML(t.id)}">文件</button>`);
         if (t.phase === 'running' || t.phase === 'pending') {
           actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="pause" data-id="${escapeHTML(t.id)}">暂停</button>`);
         } else if (t.phase === 'paused') {
@@ -254,12 +268,13 @@
       actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="delete" data-id="${escapeHTML(t.id)}">删除</button>`);
 
       return `
-        <article class="task-card ${selClass} ${staleClass}">
+        <article class="task-card ${selClass} ${staleClass}" data-card-id="${escapeHTML(t.id)}">
           <input type="checkbox" class="task-check" data-id="${escapeHTML(t.id)}" ${checked}>
           <div class="task-main">
             <div class="task-title-row">
               <span class="phase-badge phase-${escapeHTML(t.phase)}">${phaseLabel(t.phase, t.stale)}</span>
-              <span class="task-name">${escapeHTML(t.name || t.id)}</span>
+              ${isAnchor ? '<span class="anchor-badge">起点</span>' : ''}
+              <span class="task-name" data-row-act="detail" data-id="${escapeHTML(t.id)}" title="点击查看包含的文件与单文件进度">${escapeHTML(t.name || t.id)}</span>
             </div>
             <div class="progress-track">
               <div class="progress-fill ${escapeHTML(t.phase)}" style="width:${progress}%"></div>
@@ -268,7 +283,7 @@
               <span>${progress}% · ${formatBytes(t.download_size)} / ${formatBytes(t.file_size)}</span>
               ${speedHTML}
               ${etaHTML}
-              ${pathText ? `<span title="保存位置">${escapeHTML(pathText)}</span>` : ''}
+              ${pathText ? `<span class="path-chip" data-filter-path="${escapeHTML(filterDir)}" title="点击按此目录筛选">${escapeHTML(pathText)}</span>` : ''}
               ${msgHTML}
             </div>
           </div>
@@ -287,10 +302,37 @@
     }
   }
 
+  function selectRangeTo(targetId) {
+    const list = filteredTasks();
+    const aIdx = list.findIndex((t) => t.id === state.anchorId);
+    const bIdx = list.findIndex((t) => t.id === targetId);
+    if (aIdx === -1 || bIdx === -1) {
+      state.selected.add(targetId);
+      state.anchorId = targetId;
+      renderTasks();
+      return;
+    }
+    const [start, end] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+    for (let i = start; i <= end; i++) {
+      state.selected.add(list[i].id);
+    }
+    state.anchorId = targetId;
+    toast(`已连续选中 ${end - start + 1} 个任务`, 'ok');
+    renderTasks();
+  }
+
   function updateSelectionBar(visibleList) {
     const count = state.selected.size;
     const allChecked = visibleList.length > 0 && visibleList.every((t) => state.selected.has(t.id));
     $('select-all-checkbox').checked = allChecked;
+    const isFiltered = state.search.trim() !== '' || state.phase !== 'all';
+    const selLabel = $('select-all-label');
+    if (selLabel) {
+      selLabel.textContent = isFiltered ? `全选当前(${visibleList.length})` : '全选';
+    }
+    const clearBtn = $('btn-select-clear');
+    if (clearBtn) clearBtn.classList.toggle('hidden', count === 0);
+
     const bar = $('selection-bar');
     if (bar) bar.classList.toggle('has-selection', count > 0);
 
@@ -299,6 +341,7 @@
       $('selected-indicator').querySelector('strong').textContent = count;
       $('batch-actions').classList.remove('hidden');
     } else {
+      state.anchorId = null;
       $('selected-indicator').classList.add('hidden');
       $('batch-actions').classList.add('hidden');
     }
@@ -311,6 +354,7 @@
     state.scope = scope;
     state.phase = 'all';
     state.selected.clear();
+    state.anchorId = null;
     document.querySelectorAll('#phase-tabs .tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.phase === 'all');
     });
@@ -405,6 +449,22 @@
     }
   }
 
+  const VIDEO_EXT_RE = /\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|ts|m2ts|rmvb|mpg|mpeg|iso)$/i;
+
+  function itemSelectionSummary(it) {
+    if (!Array.isArray(it.sub_files) || it.sub_files.length === 0) {
+      return { totalCount: it.file_count || 1, selectedCount: it.file_count || 1, selectedSize: it.file_size || 0, isPartial: false };
+    }
+    const sel = it.sub_files.filter((sf) => sf.selected !== false);
+    const size = sel.reduce((acc, sf) => acc + (Number(sf.file_size) || 0), 0);
+    return {
+      totalCount: it.sub_files.length,
+      selectedCount: sel.length,
+      selectedSize: size,
+      isPartial: sel.length < it.sub_files.length,
+    };
+  }
+
   function renderParsedPreview() {
     const wrap = $('parsed-preview');
     const list = $('parsed-list');
@@ -416,16 +476,149 @@
     wrap.classList.remove('hidden');
     list.innerHTML = state.parsedItems.map((it, idx) => {
       if (it.error) {
-        return `<div class="parsed-item err">
+        return `<div class="parsed-card err"><div class="parsed-item">
           <span class="parsed-item-name">${escapeHTML(it.name || it.url)} — ${escapeHTML(it.error)}</span>
           <button type="button" class="btn btn-link btn-sm" data-rm-parsed="${idx}">移除</button>
+        </div></div>`;
+      }
+      const hasSub = Array.isArray(it.sub_files) && it.sub_files.length > 1;
+      const sum = itemSelectionSummary(it);
+      const metaText = hasSub
+        ? `已选 ${sum.selectedCount}/${sum.totalCount} 个文件 · ${formatBytes(sum.selectedSize)}`
+        : formatBytes(it.file_size);
+
+      let subHTML = '';
+      if (hasSub && it._expanded) {
+        subHTML = `<div class="subfiles-panel">
+          <div class="subfiles-toolbar">
+            <span class="hint">勾选要下载的文件（仅影响本任务）</span>
+            <div class="subfiles-toolbar-btns">
+              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="all" data-idx="${idx}">全选</button>
+              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="invert" data-idx="${idx}">反选</button>
+              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="video" data-idx="${idx}">仅视频</button>
+            </div>
+          </div>
+          <div class="subfiles-list">
+            ${it.sub_files.map((sf, sidx) => `
+              <label class="subfile-row">
+                <input type="checkbox" class="subfile-check" data-idx="${idx}" data-sidx="${sidx}" ${sf.selected !== false ? 'checked' : ''}>
+                <span class="subfile-path" title="${escapeHTML(sf.path || sf.name)}">${escapeHTML(sf.path || sf.name)}</span>
+                <span class="subfile-size">${formatBytes(sf.file_size)}</span>
+              </label>
+            `).join('')}
+          </div>
         </div>`;
       }
-      return `<div class="parsed-item">
-        <span class="parsed-item-name" title="${escapeHTML(it.url)}">${escapeHTML(it.name || it.file_name)}</span>
-        <span class="hint">${formatBytes(it.file_size)}${it.file_count > 1 ? ` · ${it.file_count}个文件` : ''}</span>
-        <button type="button" class="btn btn-link btn-sm" data-rm-parsed="${idx}">移除</button>
+
+      return `<div class="parsed-card">
+        <div class="parsed-item">
+          <span class="parsed-item-name" title="${escapeHTML(it.url)}">${escapeHTML(it.name || it.file_name)}</span>
+          <span class="hint">${metaText}</span>
+          ${hasSub ? `<button type="button" class="btn btn-ghost btn-sm" data-toggle-sub="${idx}">${it._expanded ? '收起 ▲' : '选文件 ▾'}</button>` : ''}
+          <button type="button" class="btn btn-link btn-sm" data-rm-parsed="${idx}">移除</button>
+        </div>
+        ${subHTML}
       </div>`;
+    }).join('');
+  }
+
+  // Task File Detail Modal
+  async function openTaskDetail(taskId) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    state.detail = {
+      task,
+      stack: [{ id: '', name: task.name || '任务文件' }],
+      files: [],
+      source: '',
+    };
+    $('detail-title').textContent = task.name || '任务详情';
+    $('detail-modal').classList.remove('hidden');
+    $('btn-detail-copy-url').classList.toggle('hidden', !task.url);
+    renderDetailMeta(task);
+    await loadDetailFiles('');
+  }
+
+  function renderDetailMeta(t) {
+    const pathText = t.real_path || t.parent_folder_path || '--';
+    $('detail-meta').innerHTML = `
+      <div class="detail-meta-row">
+        <span class="phase-badge phase-${escapeHTML(t.phase)}">${phaseLabel(t.phase, t.stale)}</span>
+        <span>总进度 <strong>${t.progress || 0}%</strong> · ${formatBytes(t.download_size)} / ${formatBytes(t.file_size)}</span>
+      </div>
+      <div class="progress-track" style="margin:2px 0">
+        <div class="progress-fill ${escapeHTML(t.phase)}" style="width:${t.progress || 0}%"></div>
+      </div>
+      <div class="hint">保存路径：${escapeHTML(pathText)}</div>
+    `;
+  }
+
+  function renderDetailBreadcrumbs() {
+    const el = $('detail-breadcrumbs');
+    el.innerHTML = state.detail.stack.map((s, i) => {
+      const sep = i > 0 ? '<span>/</span>' : '';
+      if (i === state.detail.stack.length - 1) {
+        return `${sep}<strong>${escapeHTML(s.name)}</strong>`;
+      }
+      return `${sep}<button type="button" class="crumb-btn" data-crumb-idx="${i}">${escapeHTML(s.name)}</button>`;
+    }).join('');
+  }
+
+  async function loadDetailFiles(parentId) {
+    const listEl = $('detail-file-list');
+    renderDetailBreadcrumbs();
+    listEl.innerHTML = '<div class="empty-state">加载文件列表中...</div>';
+    try {
+      const t = state.detail.task;
+      const qs = parentId
+        ? `parent_id=${encodeURIComponent(parentId)}&space=${encodeURIComponent(t.space || '')}`
+        : `task_id=${encodeURIComponent(t.id)}`;
+      const data = await api(`/api/tasks/files?${qs}`);
+      if (data.task) {
+        state.detail.task = data.task;
+        renderDetailMeta(data.task);
+      }
+      state.detail.files = data.files || [];
+      state.detail.source = data.source || '';
+      renderDetailFiles();
+    } catch (err) {
+      listEl.innerHTML = `<div class="empty-state">${escapeHTML(err.message)}</div>`;
+    }
+  }
+
+  function renderDetailFiles() {
+    const listEl = $('detail-file-list');
+    const files = state.detail.files;
+    if (!files.length) {
+      listEl.innerHTML = '<div class="empty-state">暂无子文件信息</div>';
+      return;
+    }
+    const hint = state.detail.source === 'preview'
+      ? '<div class="hint" style="margin-bottom:6px">提示：任务尚未生成本地文件索引，以下为种子解析预览列表。</div>'
+      : '';
+    listEl.innerHTML = hint + files.map((f) => {
+      const prog = f.progress || 0;
+      const icon = f.is_dir ? '📁' : '📄';
+      const statusText = f.is_dir ? '点击进入文件夹 →' : `${phaseLabel(f.phase)} · ${prog}%`;
+      const sizeText = f.is_dir
+        ? (f.size > 0 ? formatBytes(f.size) : '')
+        : `${formatBytes(f.download_size)} / ${formatBytes(f.size)}`;
+      return `
+        <div class="detail-file-row ${f.is_dir ? 'is-dir' : ''}" ${f.is_dir && f.id ? `data-open-dir="${escapeHTML(f.id)}" data-dir-name="${escapeHTML(f.name)}"` : ''}>
+          <div class="detail-file-top">
+            <span class="detail-file-name">${icon} ${escapeHTML(f.name)}</span>
+            <span class="hint">${statusText}</span>
+          </div>
+          ${!f.is_dir ? `
+            <div class="progress-track" style="margin-bottom:4px">
+              <div class="progress-fill ${escapeHTML(f.phase)}" style="width:${prog}%"></div>
+            </div>
+          ` : ''}
+          <div class="detail-file-meta">
+            <span>${sizeText}</span>
+            <span>${escapeHTML(f.real_path || '')}</span>
+          </div>
+        </div>`;
     }).join('');
   }
 
@@ -486,14 +679,38 @@
     };
 
     if (validParsed.length > 0) {
-      payload.items = validParsed.map((it) => ({
-        url: it.url,
-        name: it.name,
-        file_name: it.file_name,
-        file_size: it.file_size,
-        file_count: it.file_count,
-        mime_type: it.mime_type,
-      }));
+      for (const it of validParsed) {
+        if (Array.isArray(it.sub_files) && it.sub_files.length > 0) {
+          const selCount = it.sub_files.filter((sf) => sf.selected !== false).length;
+          if (selCount === 0) {
+            toast(`任务「${it.name}」至少需要勾选 1 个文件`, 'err');
+            return;
+          }
+        }
+      }
+      payload.items = validParsed.map((it) => {
+        const sum = itemSelectionSummary(it);
+        let subFileIndex = '';
+        if (Array.isArray(it.sub_files) && it.sub_files.length > 0) {
+          if (sum.isPartial) {
+            subFileIndex = it.sub_files
+              .filter((sf) => sf.selected !== false)
+              .map((sf) => sf.file_index)
+              .join(',');
+          } else {
+            subFileIndex = '-1';
+          }
+        }
+        return {
+          url: it.url,
+          name: it.name,
+          file_name: it.file_name,
+          file_size: sum.isPartial ? sum.selectedSize : it.file_size,
+          file_count: sum.isPartial ? sum.selectedCount : it.file_count,
+          sub_file_index: subFileIndex,
+          mime_type: it.mime_type,
+        };
+      });
     } else if (rawLines.length > 0) {
       payload.urls = rawLines;
     } else {
@@ -676,7 +893,14 @@
 
   $('btn-select-error').addEventListener('click', () => {
     state.selected.clear();
+    state.anchorId = null;
     filteredTasks().filter((t) => t.phase === 'error').forEach((t) => state.selected.add(t.id));
+    renderTasks();
+  });
+
+  $('btn-select-clear').addEventListener('click', () => {
+    state.selected.clear();
+    state.anchorId = null;
     renderTasks();
   });
 
@@ -692,22 +916,109 @@
     }
   });
 
-  // Task list delegation
-  $('task-list').addEventListener('change', (e) => {
-    if (!e.target.classList.contains('task-check')) return;
-    const id = e.target.dataset.id;
-    if (e.target.checked) state.selected.add(id);
-    else state.selected.delete(id);
-    renderTasks();
+  // Task list delegation (supports Shift+click range select, "选到这", card-tap in selection mode, folder filter & file detail)
+  $('task-list').addEventListener('click', (e) => {
+    const check = e.target.closest('.task-check');
+    if (check) {
+      const id = check.dataset.id;
+      if (e.shiftKey && state.anchorId && state.anchorId !== id) {
+        e.preventDefault();
+        selectRangeTo(id);
+        return;
+      }
+      if (check.checked) {
+        state.selected.add(id);
+        state.anchorId = id;
+      } else {
+        state.selected.delete(id);
+        if (state.anchorId === id) {
+          state.anchorId = state.selected.size ? [...state.selected][state.selected.size - 1] : null;
+        }
+      }
+      renderTasks();
+      return;
+    }
+
+    const pathChip = e.target.closest('[data-filter-path]');
+    if (pathChip) {
+      e.stopPropagation();
+      const dir = pathChip.dataset.filterPath;
+      if (dir) {
+        $('search-input').value = dir;
+        state.search = dir;
+        $('toolbar-controls').classList.add('mobile-open');
+        const ft = $('btn-toggle-filter');
+        if (ft) ft.textContent = '收起';
+        renderTasks();
+        toast(`已按目录筛选：${dir}`);
+      }
+      return;
+    }
+
+    const btn = e.target.closest('[data-row-act]');
+    if (btn) {
+      const act = btn.dataset.rowAct;
+      const id = btn.dataset.id;
+      if (act === 'range') selectRangeTo(id);
+      else if (act === 'detail') openTaskDetail(id);
+      else if (act === 'delete') openDeleteModal([id]);
+      else runBatchAction(act, [id]);
+      return;
+    }
+
+    // In selection mode (or Shift+click), tapping anywhere on the task card toggles selection
+    const card = e.target.closest('.task-card');
+    if (card && (state.selected.size > 0 || e.shiftKey)) {
+      const id = card.dataset.cardId;
+      if (e.shiftKey && state.anchorId && state.anchorId !== id) {
+        selectRangeTo(id);
+        return;
+      }
+      if (state.selected.has(id)) {
+        state.selected.delete(id);
+        if (state.anchorId === id) {
+          state.anchorId = state.selected.size ? [...state.selected][state.selected.size - 1] : null;
+        }
+      } else {
+        state.selected.add(id);
+        state.anchorId = id;
+      }
+      renderTasks();
+    }
   });
 
-  $('task-list').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-row-act]');
+  // Detail modal interactions
+  $('detail-file-list').addEventListener('click', (e) => {
+    const dirRow = e.target.closest('[data-open-dir]');
+    if (!dirRow) return;
+    const id = dirRow.dataset.openDir;
+    const name = dirRow.dataset.dirName || '子目录';
+    state.detail.stack.push({ id, name });
+    loadDetailFiles(id);
+  });
+
+  $('detail-breadcrumbs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-crumb-idx]');
     if (!btn) return;
-    const act = btn.dataset.rowAct;
-    const id = btn.dataset.id;
-    if (act === 'delete') openDeleteModal([id]);
-    else runBatchAction(act, [id]);
+    const idx = Number(btn.dataset.crumbIdx);
+    state.detail.stack = state.detail.stack.slice(0, idx + 1);
+    loadDetailFiles(state.detail.stack[idx].id);
+  });
+
+  $('btn-detail-refresh').addEventListener('click', () => {
+    const cur = state.detail.stack[state.detail.stack.length - 1];
+    loadDetailFiles(cur ? cur.id : '');
+  });
+
+  $('btn-detail-copy-url').addEventListener('click', async () => {
+    const url = state.detail.task?.url || '';
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('已复制下载链接', 'ok');
+    } catch (_) {
+      toast('复制失败，请手动复制', 'err');
+    }
   });
 
   function openDeleteModal(ids) {
@@ -750,10 +1061,43 @@
     renderParsedPreview();
   });
   $('parsed-list').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-rm-parsed]');
-    if (!btn) return;
-    state.parsedItems.splice(Number(btn.dataset.rmParsed), 1);
-    renderParsedPreview();
+    const rmBtn = e.target.closest('[data-rm-parsed]');
+    if (rmBtn) {
+      state.parsedItems.splice(Number(rmBtn.dataset.rmParsed), 1);
+      renderParsedPreview();
+      return;
+    }
+    const togBtn = e.target.closest('[data-toggle-sub]');
+    if (togBtn) {
+      const it = state.parsedItems[Number(togBtn.dataset.toggleSub)];
+      if (it) {
+        it._expanded = !it._expanded;
+        renderParsedPreview();
+      }
+      return;
+    }
+    const bulkBtn = e.target.closest('[data-sub-bulk]');
+    if (bulkBtn) {
+      const it = state.parsedItems[Number(bulkBtn.dataset.idx)];
+      if (!it || !Array.isArray(it.sub_files)) return;
+      const mode = bulkBtn.dataset.subBulk;
+      for (const sf of it.sub_files) {
+        if (mode === 'all') sf.selected = true;
+        else if (mode === 'invert') sf.selected = sf.selected === false;
+        else if (mode === 'video') sf.selected = VIDEO_EXT_RE.test(sf.name || sf.path || '');
+      }
+      renderParsedPreview();
+    }
+  });
+
+  $('parsed-list').addEventListener('change', (e) => {
+    if (!e.target.classList.contains('subfile-check')) return;
+    const it = state.parsedItems[Number(e.target.dataset.idx)];
+    const sf = it?.sub_files?.[Number(e.target.dataset.sidx)];
+    if (sf) {
+      sf.selected = e.target.checked;
+      renderParsedPreview();
+    }
   });
 
   const dz = $('torrent-dropzone');
