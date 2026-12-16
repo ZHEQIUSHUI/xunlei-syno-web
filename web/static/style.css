@@ -27,6 +27,8 @@ html, body {
 }
 
 .hidden { display: none !important; }
+.mobile-only { display: none !important; }
+.btn-add-short { display: none; }
 
 /* Login */
 .login-shell {
@@ -203,6 +205,11 @@ html, body {
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
+.tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .tabs {
   display: flex;
   gap: 6px;
@@ -216,6 +223,8 @@ html, body {
   padding: 6px 11px;
   cursor: pointer;
   font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -604,27 +613,208 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
 .toast.err { border-left-color: var(--danger); }
 
 @media (max-width: 760px) {
-  .topbar { padding: 10px 12px; }
-  .container { padding: 12px 12px 50px; }
-  .sticky-controls {
-    position: static;
+  .mobile-only { display: inline-flex !important; }
+  .btn-add-full { display: none; }
+  .btn-add-short { display: inline; }
+  .hide-sm { display: none !important; }
+
+  .topbar {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .topbar-left {
+    gap: 8px;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .topbar-right {
+    gap: 6px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  .brand-title { font-size: 15px; white-space: nowrap; }
+  .brand-icon { width: 26px; height: 26px; font-size: 14px; flex-shrink: 0; }
+  .status-pill {
+    max-width: 92px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+  .status-pill.status-ok {
+    width: 10px;
+    height: 10px;
+    min-width: 10px;
     padding: 0;
-    margin: 0;
-    background: none;
-    backdrop-filter: none;
+    font-size: 0;
+    border-radius: 50%;
+    background: var(--success);
+    border: none;
+    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
   }
-  .selection-bar {
+  .metrics {
+    font-size: 12px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .topbar .btn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .alert-banner, .hidden-banner {
+    margin: 8px 10px 0;
+    padding: 9px 12px;
+    font-size: 12px;
+  }
+
+  .container {
+    padding: 10px 10px calc(56px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* 手机端保持状态栏(下载中/等待中等) + 批量操作栏一起吸顶 */
+  .sticky-controls {
     position: sticky;
-    top: var(--topbar-h, 54px);
+    top: var(--topbar-h, 46px);
     z-index: 30;
-    background: rgba(22, 32, 51, 0.96);
-    backdrop-filter: blur(10px);
-    margin-bottom: 12px;
+    background: rgba(15, 23, 42, 0.96);
+    backdrop-filter: blur(12px);
+    padding: 8px 10px 6px;
+    margin: -10px -10px 10px;
+    border-bottom: 1px solid rgba(45, 62, 88, 0.7);
   }
-  .hide-sm { display: none; }
-  .input-search { width: 100%; }
-  .toolbar-controls { width: 100%; }
-  .task-card { grid-template-columns: auto 1fr; }
-  .task-actions { grid-column: 1 / -1; justify-content: flex-end; }
+
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .tabs-row {
+    width: 100%;
+    gap: 6px;
+  }
+  .tabs {
+    flex: 1;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  .toolbar-controls {
+    display: none;
+    width: 100%;
+    gap: 6px;
+  }
+  .toolbar-controls.mobile-open {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+  }
+  .toolbar-controls .input-search {
+    grid-column: 1 / -1;
+    width: 100%;
+    font-size: 16px; /* 防止 iOS 自动缩放 */
+  }
+
+  .selection-bar {
+    padding: 7px 10px;
+    gap: 6px;
+    margin-bottom: 0;
+    border-radius: 8px;
+  }
+  .selection-left {
+    width: 100%;
+    gap: 4px;
+    justify-content: space-between;
+  }
+  .selection-left .btn-link {
+    padding: 3px 4px;
+    font-size: 12px;
+  }
+  .batch-actions {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-top: 6px;
+    border-top: 1px solid rgba(45, 62, 88, 0.6);
+  }
+  .batch-actions::-webkit-scrollbar { display: none; }
+  .batch-actions .btn {
+    flex: 1 0 auto;
+    padding: 6px 10px;
+  }
+
+  .checkbox-row input[type="checkbox"], .task-check {
+    width: 19px;
+    height: 19px;
+  }
+
+  .task-list { gap: 8px; }
+  .task-card {
+    grid-template-columns: auto 1fr;
+    gap: 10px;
+    padding: 11px 12px;
+  }
+  .task-name {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .task-meta {
+    gap: 6px 10px;
+    font-size: 11.5px;
+  }
+  .task-meta span[title="保存位置"] {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .task-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px solid rgba(45, 62, 88, 0.45);
+  }
+  .task-actions .btn {
+    min-height: 32px;
+    padding: 5px 12px;
+  }
+
+  /* 移动端弹窗改为底部抽屉风格，且输入框 >= 16px 防止 iOS 放大 */
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal {
+    border-radius: 16px 16px 0 0;
+    max-height: 88vh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .modal input[type="password"],
+  .modal input[type="text"],
+  .modal textarea,
+  .modal select,
+  .login-card input[type="password"] {
+    font-size: 16px;
+  }
   .form-grid { grid-template-columns: 1fr; }
+
+  .toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .toast { max-width: none; }
 }

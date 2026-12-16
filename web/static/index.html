@@ -2,7 +2,11 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="迅雷管理">
   <title>迅雷下载管理</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -42,13 +46,13 @@
         <div id="status-badge" class="status-pill status-loading">连接中...</div>
         <div class="metrics" id="top-metrics">
           <span class="metric" title="当前总下载速度">↓ <strong id="metric-speed">0 B/s</strong></span>
-          <span class="metric" title="活跃下载任务数">活跃 <strong id="metric-active">0</strong></span>
+          <span class="metric hide-sm" title="活跃下载任务数">活跃 <strong id="metric-active">0</strong></span>
           <span class="metric hide-sm" title="可用磁盘空间">剩余 <strong id="metric-free">--</strong></span>
         </div>
       </div>
 
       <div class="topbar-right">
-        <button id="btn-open-add" class="btn btn-primary">+ 批量新增</button>
+        <button id="btn-open-add" class="btn btn-primary"><span class="btn-add-full">+ 批量新增</span><span class="btn-add-short">+ 新增</span></button>
         <div class="dropdown" id="more-dropdown">
           <button id="btn-more-menu" class="btn btn-ghost">更多 ▾</button>
           <div class="dropdown-menu hidden" id="more-menu">
@@ -86,16 +90,19 @@
       <div class="sticky-controls">
         <!-- 筛选与搜索栏 -->
         <section class="toolbar">
-          <div class="tabs" id="phase-tabs">
-            <button class="tab active" data-phase="all">全部 <span class="tab-count" data-count="total">0</span></button>
-            <button class="tab" data-phase="running">下载中 <span class="tab-count" data-count="running">0</span></button>
-            <button class="tab" data-phase="pending">等待中 <span class="tab-count" data-count="pending">0</span></button>
-            <button class="tab" data-phase="paused">已暂停 <span class="tab-count" data-count="paused">0</span></button>
-            <button class="tab" data-phase="complete">已完成 <span class="tab-count" data-count="complete">0</span></button>
-            <button class="tab" data-phase="error">失败 <span class="tab-count" data-count="error">0</span></button>
+          <div class="tabs-row">
+            <div class="tabs" id="phase-tabs">
+              <button class="tab active" data-phase="all">全部 <span class="tab-count" data-count="total">0</span></button>
+              <button class="tab" data-phase="running">下载中 <span class="tab-count" data-count="running">0</span></button>
+              <button class="tab" data-phase="pending">等待中 <span class="tab-count" data-count="pending">0</span></button>
+              <button class="tab" data-phase="paused">已暂停 <span class="tab-count" data-count="paused">0</span></button>
+              <button class="tab" data-phase="complete">已完成 <span class="tab-count" data-count="complete">0</span></button>
+              <button class="tab" data-phase="error">失败 <span class="tab-count" data-count="error">0</span></button>
+            </div>
+            <button id="btn-toggle-filter" class="btn btn-ghost btn-sm mobile-only" type="button" title="搜索与排序">筛选</button>
           </div>
 
-          <div class="toolbar-controls">
+          <div class="toolbar-controls" id="toolbar-controls">
             <input id="search-input" type="search" class="input-search" placeholder="搜索文件名或链接...">
             <select id="sort-select" class="select-sm" title="排序方式">
               <option value="time_desc">最新创建</option>

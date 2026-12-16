@@ -642,6 +642,16 @@
     loadTasks();
   });
 
+  const filterToggle = $('btn-toggle-filter');
+  if (filterToggle) {
+    filterToggle.addEventListener('click', () => {
+      const panel = $('toolbar-controls');
+      const open = panel.classList.toggle('mobile-open');
+      filterToggle.textContent = open ? '收起' : '筛选';
+      if (open) $('search-input').focus();
+    });
+  }
+
   // Selection actions
   $('select-all-checkbox').addEventListener('change', (e) => {
     const list = filteredTasks();
