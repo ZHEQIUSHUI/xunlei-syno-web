@@ -134,13 +134,13 @@
             <button id="btn-select-clear" class="btn btn-link btn-sm hidden">清空</button>
             <span id="selected-indicator" class="selected-indicator hidden">已选 <strong>0</strong> 项</span>
           </div>
-          <div id="batch-actions" class="batch-actions hidden">
-            <button class="btn btn-sm btn-secondary" data-batch="resume">开始</button>
-            <button class="btn btn-sm btn-secondary" data-batch="pause">暂停</button>
-            <button class="btn btn-sm btn-secondary" data-batch="retry">重试</button>
-            <button class="btn btn-sm btn-secondary" id="btn-batch-hide" data-batch="hide">隐藏</button>
-            <button class="btn btn-sm btn-primary hidden" id="btn-batch-unhide" data-batch="unhide">取消隐藏</button>
-            <button class="btn btn-sm btn-danger" data-batch="delete">删除</button>
+          <div id="batch-actions" class="batch-actions is-disabled">
+            <button class="btn btn-sm btn-secondary" data-batch="resume" disabled>开始</button>
+            <button class="btn btn-sm btn-secondary" data-batch="pause" disabled>暂停</button>
+            <button class="btn btn-sm btn-secondary" data-batch="retry" disabled>重试</button>
+            <button class="btn btn-sm btn-secondary" id="btn-batch-hide" data-batch="hide" disabled>隐藏</button>
+            <button class="btn btn-sm btn-primary hidden" id="btn-batch-unhide" data-batch="unhide" disabled>取消隐藏</button>
+            <button class="btn btn-sm btn-danger" data-batch="delete" disabled>删除</button>
           </div>
         </section>
       </div>

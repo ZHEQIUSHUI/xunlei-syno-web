@@ -206,18 +206,26 @@
       );
     }
     list.sort((a, b) => {
+      let cmp = 0;
       switch (state.sort) {
-        case 'time_asc': return (a.created_time || '').localeCompare(b.created_time || '');
-        case 'progress_desc': return (b.progress || 0) - (a.progress || 0);
-        case 'size_desc': return (b.file_size || 0) - (a.file_size || 0);
-        case 'name_asc': return (a.name || '').localeCompare(b.name || '', 'zh-CN');
-        default: return (b.created_time || '').localeCompare(a.created_time || '');
+        case 'time_asc': cmp = (a.created_time || '').localeCompare(b.created_time || ''); break;
+        case 'progress_desc': cmp = (b.progress || 0) - (a.progress || 0); break;
+        case 'size_desc': cmp = (b.file_size || 0) - (a.file_size || 0); break;
+        case 'name_asc': cmp = (a.name || '').localeCompare(b.name || '', 'zh-CN'); break;
+        default: cmp = (b.created_time || '').localeCompare(a.created_time || ''); break;
       }
+      return cmp !== 0 ? cmp : (a.id || '').localeCompare(b.id || '');
     });
     return list;
   }
 
-  function renderTasks() {
+  function renderTasks(preserveCardId = null) {
+    let beforeTop = null;
+    if (preserveCardId) {
+      const prevEl = $('task-list').querySelector(`[data-card-id="${CSS.escape(preserveCardId)}"]`);
+      if (prevEl) beforeTop = prevEl.getBoundingClientRect().top;
+    }
+
     const list = filteredTasks();
     const container = $('task-list');
 
@@ -290,6 +298,16 @@
           <div class="task-actions">${actionBtns.join('')}</div>
         </article>`;
     }).join('');
+
+    if (preserveCardId && beforeTop !== null) {
+      const nextEl = container.querySelector(`[data-card-id="${CSS.escape(preserveCardId)}"]`);
+      if (nextEl) {
+        const delta = nextEl.getBoundingClientRect().top - beforeTop;
+        if (Math.abs(delta) > 0.5) {
+          window.scrollBy(0, delta);
+        }
+      }
+    }
   }
 
   function syncTopbarHeight() {
@@ -309,7 +327,7 @@
     if (aIdx === -1 || bIdx === -1) {
       state.selected.add(targetId);
       state.anchorId = targetId;
-      renderTasks();
+      renderTasks(targetId);
       return;
     }
     const [start, end] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
@@ -318,7 +336,7 @@
     }
     state.anchorId = targetId;
     toast(`已连续选中 ${end - start + 1} 个任务`, 'ok');
-    renderTasks();
+    renderTasks(targetId);
   }
 
   function updateSelectionBar(visibleList) {
@@ -336,14 +354,18 @@
     const bar = $('selection-bar');
     if (bar) bar.classList.toggle('has-selection', count > 0);
 
+    const batchBox = $('batch-actions');
+    batchBox.classList.toggle('is-disabled', count === 0);
+    batchBox.querySelectorAll('button[data-batch]').forEach((b) => {
+      b.disabled = count === 0;
+    });
+
     if (count > 0) {
       $('selected-indicator').classList.remove('hidden');
       $('selected-indicator').querySelector('strong').textContent = count;
-      $('batch-actions').classList.remove('hidden');
     } else {
       state.anchorId = null;
       $('selected-indicator').classList.add('hidden');
-      $('batch-actions').classList.add('hidden');
     }
 
     $('btn-batch-hide').classList.toggle('hidden', state.scope === 'hidden');
@@ -935,7 +957,7 @@
           state.anchorId = state.selected.size ? [...state.selected][state.selected.size - 1] : null;
         }
       }
-      renderTasks();
+      renderTasks(id);
       return;
     }
 
@@ -983,7 +1005,7 @@
         state.selected.add(id);
         state.anchorId = id;
       }
-      renderTasks();
+      renderTasks(id);
     }
   });
 
