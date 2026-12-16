@@ -303,7 +303,9 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 13px 15px;
+  padding: 12px 15px;
+  height: 84px;
+  overflow: hidden;
   display: grid;
   grid-template-columns: auto 1fr auto;
   gap: 12px;
@@ -314,17 +316,24 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
 .task-card.selected { border-color: var(--primary); background: rgba(59, 130, 246, 0.08); }
 .task-card.stale { opacity: 0.72; border-style: dashed; }
 
-.task-main { min-width: 0; }
+.task-main { min-width: 0; overflow: hidden; }
 .task-title-row {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  min-width: 0;
+  height: 22px;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 7px;
 }
 .task-name {
+  flex: 1;
+  min-width: 0;
   font-weight: 600;
   font-size: 14px;
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 .task-name:hover { color: #93c5fd; text-decoration: underline; }
@@ -411,10 +420,27 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
 
 .task-meta {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 12px;
+  height: 18px;
+  overflow: hidden;
   font-size: 12px;
   color: var(--text-muted);
+}
+.task-meta-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.task-meta-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .task-meta .speed-text { color: #38bdf8; font-weight: 600; }
 .task-meta .error-text { color: #fca5a5; }
@@ -948,22 +974,33 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
   .task-list { gap: 8px; }
   .task-card {
     grid-template-columns: auto 1fr;
-    gap: 10px;
-    padding: 11px 12px;
+    grid-template-rows: 1fr auto;
+    height: 128px;
+    overflow: hidden;
+    gap: 8px 10px;
+    padding: 10px 12px;
   }
   .task-name {
     font-size: 13px;
-    line-height: 1.4;
+    line-height: 22px;
   }
   .task-meta {
-    gap: 6px 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    height: 36px;
     font-size: 11.5px;
   }
-  .task-meta span[title="保存位置"] {
-    max-width: 100%;
+  .task-meta-stats {
+    height: 16px;
+    line-height: 16px;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .task-meta-sub {
+    flex: none;
+    height: 16px;
+    line-height: 16px;
   }
   .task-actions {
     grid-column: 1 / -1;

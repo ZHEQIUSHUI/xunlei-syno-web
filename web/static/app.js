@@ -272,6 +272,12 @@
       }
       actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="delete" data-id="${escapeHTML(t.id)}">删除</button>`);
 
+      const subMetaHTML = t.message
+        ? `<span class="task-meta-sub error-text" title="${escapeHTML(t.message)}">${escapeHTML(t.message)}</span>`
+        : (pathText
+          ? `<span class="task-meta-sub path-chip" data-filter-path="${escapeHTML(filterDir)}" title="${escapeHTML(pathText)}">${escapeHTML(pathText)}</span>`
+          : `<span class="task-meta-sub">&nbsp;</span>`);
+
       return `
         <article class="task-card ${selClass} ${staleClass}" data-card-id="${escapeHTML(t.id)}">
           <input type="checkbox" class="task-check" data-id="${escapeHTML(t.id)}" ${checked}>
@@ -279,17 +285,18 @@
             <div class="task-title-row">
               <span class="phase-badge phase-${escapeHTML(t.phase)}">${phaseLabel(t.phase, t.stale)}</span>
               ${isAnchor ? '<span class="anchor-badge">起点</span>' : ''}
-              <span class="task-name" data-row-act="detail" data-id="${escapeHTML(t.id)}" title="点击查看包含的文件与单文件进度">${escapeHTML(t.name || t.id)}</span>
+              <span class="task-name" data-row-act="detail" data-id="${escapeHTML(t.id)}" title="${escapeHTML(t.name || t.id)}">${escapeHTML(t.name || t.id)}</span>
             </div>
             <div class="progress-track">
               <div class="progress-fill ${escapeHTML(t.phase)}" style="width:${progress}%"></div>
             </div>
             <div class="task-meta">
-              <span>${progress}% · ${formatBytes(t.download_size)} / ${formatBytes(t.file_size)}</span>
-              ${speedHTML}
-              ${etaHTML}
-              ${pathText ? `<span class="path-chip" data-filter-path="${escapeHTML(filterDir)}" title="点击按此目录筛选">${escapeHTML(pathText)}</span>` : ''}
-              ${msgHTML}
+              <span class="task-meta-stats">
+                <span>${progress}% · ${formatBytes(t.download_size)} / ${formatBytes(t.file_size)}</span>
+                ${speedHTML}
+                ${etaHTML}
+              </span>
+              ${subMetaHTML}
             </div>
           </div>
           <div class="task-actions">${actionBtns.join('')}</div>
