@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -42,6 +43,8 @@ type Client struct {
 	panAuth     string
 	deviceSpace string
 	deviceName  string
+	diskTotal   int64
+	diskUsed    int64
 }
 
 // NewClient creates a client talking to either a Unix domain socket path
@@ -215,8 +218,10 @@ func (c *Client) doJSONWithRetry(ctx context.Context, method, relPath string, qu
 	if tok != "" && q.Get("pan_auth") == "" {
 		q.Set("pan_auth", tok)
 	}
-	if space != "" && q.Get("device_space") == "" {
-		q.Set("device_space", space)
+	// Official local NAS UI leaves Device-Space / device_space empty when talking to the local daemon;
+	// target space is passed explicitly via `space` query param or JSON body.
+	if q.Get("device_space") == "" {
+		q.Set("device_space", "")
 	}
 
 	fullURL := c.baseURL() + "/" + reqPath
@@ -240,9 +245,7 @@ func (c *Client) doJSONWithRetry(ctx context.Context, method, relPath string, qu
 	if tok != "" {
 		req.Header.Set("pan-auth", tok)
 	}
-	if space != "" {
-		req.Header.Set("Device-Space", space)
-	}
+	req.Header.Set("Device-Space", "")
 	if bodyReader != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -477,6 +480,20 @@ type DeviceInfo struct {
 	LoggedIn   bool   `json:"logged_in"`
 }
 
+type watchInfoResp struct {
+	Target      string `json:"target"`
+	ProductName string `json:"product_name"`
+	User        struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"user"`
+	Downloads []struct {
+		Path  string          `json:"path"`
+		Usage json.RawMessage `json:"usage"`
+		Limit json.RawMessage `json:"limit"`
+	} `json:"downloads"`
+}
+
 func (c *Client) GetDeviceInfo(ctx context.Context, forceRefresh bool) (DeviceInfo, error) {
 	if !forceRefresh {
 		c.mu.RLock()
@@ -487,6 +504,42 @@ func (c *Client) GetDeviceInfo(ctx context.Context, forceRefresh bool) (DeviceIn
 		}
 	}
 
+	// 1. Primary method matching official Xunlei web UI: POST /device/info/watch?space=
+	// This always returns THIS local Synology NAS's exact target space (even if the account has multiple devices).
+	wq := url.Values{}
+	wq.Set("space", "")
+	var wresp watchInfoResp
+	if err := c.doJSON(ctx, http.MethodPost, "device/info/watch", wq, map[string]any{}, "", &wresp); err == nil && wresp.Target != "" {
+		loggedIn := wresp.User.ID != "" && wresp.User.ID != "0"
+		name := wresp.ProductName
+		if wresp.User.Name != "" {
+			if name != "" {
+				name = name + " · " + wresp.User.Name
+			} else {
+				name = wresp.User.Name
+			}
+		}
+		var diskTotal, diskUsed int64
+		if len(wresp.Downloads) > 0 {
+			diskTotal = parseFlexibleInt64(wresp.Downloads[0].Limit)
+			diskUsed = parseFlexibleInt64(wresp.Downloads[0].Usage)
+		}
+		log.Printf("[xunlei] watch device ok: target=%s product=%q user_id=%q logged_in=%v", wresp.Target, wresp.ProductName, wresp.User.ID, loggedIn)
+		if !loggedIn {
+			return DeviceInfo{Space: wresp.Target, DeviceName: name, LoggedIn: false}, ErrNotLoggedIn
+		}
+		c.mu.Lock()
+		c.deviceSpace = wresp.Target
+		c.deviceName = name
+		c.diskTotal = diskTotal
+		c.diskUsed = diskUsed
+		c.mu.Unlock()
+		return DeviceInfo{Space: wresp.Target, DeviceName: name, LoggedIn: true}, nil
+	} else if err != nil {
+		log.Printf("[xunlei] device/info/watch fallback to runner: %v", err)
+	}
+
+	// 2. Fallback: GET /drive/v1/tasks?type=user#runner
 	q := url.Values{}
 	q.Set("type", TaskTypeRunner)
 	var resp tasksResp
@@ -511,11 +564,40 @@ func (c *Client) GetDeviceInfo(ctx context.Context, forceRefresh bool) (DeviceIn
 			c.deviceSpace = target
 			c.deviceName = name
 			c.mu.Unlock()
+			log.Printf("[xunlei] runner fallback ok: target=%s name=%q", target, name)
 			return DeviceInfo{Space: target, DeviceName: name, LoggedIn: true}, nil
 		}
 	}
 
 	return DeviceInfo{LoggedIn: false}, ErrNotLoggedIn
+}
+
+func (c *Client) listTasksByFilter(ctx context.Context, space, filtersJSON string) ([]Task, error) {
+	var out []Task
+	pageToken := ""
+	for page := 0; page < 50; page++ {
+		q := url.Values{}
+		q.Set("space", space)
+		q.Set("limit", "100")
+		if filtersJSON != "" {
+			q.Set("filters", filtersJSON)
+		}
+		if pageToken != "" {
+			q.Set("page_token", pageToken)
+		}
+		var resp tasksResp
+		if err := c.doJSON(ctx, http.MethodGet, "drive/v1/tasks", q, nil, space, &resp); err != nil {
+			return nil, err
+		}
+		for _, rt := range resp.Tasks {
+			out = append(out, normalizeTask(rt))
+		}
+		if resp.NextPageToken == "" {
+			break
+		}
+		pageToken = resp.NextPageToken
+	}
+	return out, nil
 }
 
 func (c *Client) ListTasks(ctx context.Context) ([]Task, DeviceInfo, error) {
@@ -524,28 +606,34 @@ func (c *Client) ListTasks(ctx context.Context) ([]Task, DeviceInfo, error) {
 		return nil, dev, err
 	}
 
-	filtersJSON := `{"phase":{"in":"PHASE_TYPE_PENDING,PHASE_TYPE_RUNNING,PHASE_TYPE_PAUSED,PHASE_TYPE_ERROR,PHASE_TYPE_COMPLETE"},"type":{"in":"user#download-url,user#download"}}`
-	var all []Task
-	pageToken := ""
-	for page := 0; page < 50; page++ {
-		q := url.Values{}
-		q.Set("space", dev.Space)
-		q.Set("limit", "100")
-		q.Set("filters", filtersJSON)
-		if pageToken != "" {
-			q.Set("page_token", pageToken)
+	// Match official Xunlei UI: query active/paused/error ("ing") and completed ("done") separately, then merge.
+	ingFilter := `{"phase":{"in":"PHASE_TYPE_PENDING,PHASE_TYPE_RUNNING,PHASE_TYPE_PAUSED,PHASE_TYPE_ERROR"},"type":{"in":"user#download-url,user#download"}}`
+	doneFilter := `{"phase":{"in":"PHASE_TYPE_COMPLETE"},"type":{"in":"user#download-url,user#download"}}`
+
+	ingTasks, err := c.listTasksByFilter(ctx, dev.Space, ingFilter)
+	if err != nil {
+		log.Printf("[xunlei] list ing tasks failed (space=%s): %v", dev.Space, err)
+		return nil, dev, err
+	}
+	doneTasks, err := c.listTasksByFilter(ctx, dev.Space, doneFilter)
+	if err != nil {
+		log.Printf("[xunlei] list done tasks failed (space=%s): %v", dev.Space, err)
+		return nil, dev, err
+	}
+
+	seen := make(map[string]bool, len(ingTasks)+len(doneTasks))
+	all := make([]Task, 0, len(ingTasks)+len(doneTasks))
+	for _, t := range ingTasks {
+		if !seen[t.ID] {
+			seen[t.ID] = true
+			all = append(all, t)
 		}
-		var resp tasksResp
-		if err := c.doJSON(ctx, http.MethodGet, "drive/v1/tasks", q, nil, dev.Space, &resp); err != nil {
-			return nil, dev, err
+	}
+	for _, t := range doneTasks {
+		if !seen[t.ID] {
+			seen[t.ID] = true
+			all = append(all, t)
 		}
-		for _, rt := range resp.Tasks {
-			all = append(all, normalizeTask(rt))
-		}
-		if resp.NextPageToken == "" {
-			break
-		}
-		pageToken = resp.NextPageToken
 	}
 	return all, dev, nil
 }
@@ -708,8 +796,7 @@ func (c *Client) UploadTorrent(ctx context.Context, filename string, data []byte
 	if err != nil {
 		return ParsedResource{}, err
 	}
-	dev, err := c.GetDeviceInfo(ctx, false)
-	if err != nil {
+	if _, err := c.GetDeviceInfo(ctx, false); err != nil {
 		return ParsedResource{}, err
 	}
 
@@ -733,9 +820,7 @@ func (c *Client) UploadTorrent(ctx context.Context, filename string, data []byte
 	if tok != "" {
 		q.Set("pan_auth", tok)
 	}
-	if dev.Space != "" {
-		q.Set("device_space", dev.Space)
-	}
+	q.Set("device_space", "")
 	fullURL := c.baseURL() + "/device/btinfo?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, &buf)
 	if err != nil {
@@ -745,9 +830,7 @@ func (c *Client) UploadTorrent(ctx context.Context, filename string, data []byte
 	if tok != "" {
 		req.Header.Set("pan-auth", tok)
 	}
-	if dev.Space != "" {
-		req.Header.Set("Device-Space", dev.Space)
-	}
+	req.Header.Set("Device-Space", "")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -981,6 +1064,17 @@ type AboutInfo struct {
 }
 
 func (c *Client) GetAbout(ctx context.Context) (AboutInfo, error) {
+	c.mu.RLock()
+	total, used := c.diskTotal, c.diskUsed
+	c.mu.RUnlock()
+	if total > 0 {
+		free := total - used
+		if free < 0 {
+			free = 0
+		}
+		return AboutInfo{QuotaTotal: total, QuotaUsed: used, QuotaFree: free}, nil
+	}
+
 	var raw struct {
 		Quota struct {
 			Limit json.RawMessage `json:"limit"`
@@ -991,8 +1085,8 @@ func (c *Client) GetAbout(ctx context.Context) (AboutInfo, error) {
 	if err := c.doJSON(ctx, http.MethodGet, "drive/v1/about", nil, nil, dev.Space, &raw); err != nil {
 		return AboutInfo{}, err
 	}
-	total := parseFlexibleInt64(raw.Quota.Limit)
-	used := parseFlexibleInt64(raw.Quota.Usage)
+	total = parseFlexibleInt64(raw.Quota.Limit)
+	used = parseFlexibleInt64(raw.Quota.Usage)
 	free := total - used
 	if free < 0 {
 		free = 0

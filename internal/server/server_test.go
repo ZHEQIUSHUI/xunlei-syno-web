@@ -100,8 +100,30 @@ func startMockXunleiSocket(t *testing.T) (string, *mockXunlei, func()) {
 		return true
 	}
 
+	mux.HandleFunc("/device/info/watch", func(w http.ResponseWriter, r *http.Request) {
+		if !checkAuth(w, r) {
+			return
+		}
+		if r.Header.Get("Device-Space") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"unexpected_device_space"}`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"target":       "dev-space-1",
+			"product_name": "群晖",
+			"user":         map[string]any{"id": "88888", "name": "junda"},
+			"downloads":    []any{map[string]any{"path": "/迅雷/下载", "usage": "250000000", "limit": "1000000000"}},
+		})
+	})
+
 	mux.HandleFunc("/drive/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
 		if !checkAuth(w, r) {
+			return
+		}
+		if r.Header.Get("Device-Space") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"unexpected_device_space"}`)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -109,20 +131,28 @@ func startMockXunleiSocket(t *testing.T) (string, *mockXunlei, func()) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"tasks": []any{
 					map[string]any{
-						"id":     "runner-1",
-						"name":   "Synology-DS920",
+						"id":     "runner-other-pc",
+						"name":   "Other-PC",
 						"type":   "user#runner",
-						"params": map[string]any{"target": "dev-space-1"},
+						"params": map[string]any{"target": "wrong-pc-space"},
 					},
 				},
 			})
 			return
 		}
+		if r.URL.Query().Get("space") != "dev-space-1" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"tasks": []any{}})
+			return
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		filters := r.URL.Query().Get("filters")
 		list := make([]any, 0, len(m.tasks))
 		for _, v := range m.tasks {
-			list = append(list, v)
+			phase, _ := v["phase"].(string)
+			if filters == "" || strings.Contains(filters, phase) {
+				list = append(list, v)
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"tasks": list})
 	})
