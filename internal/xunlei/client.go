@@ -823,6 +823,7 @@ func (c *Client) ParseURL(ctx context.Context, rawURL string) ParsedResource {
 	} else if res.FileCount == 0 {
 		res.FileCount = 1
 	}
+	log.Printf("[xunlei] parse url ok: name=%q file_count=%d sub_files=%d is_dir=%v", res.Name, res.FileCount, len(res.SubFiles), res.IsDir)
 	return res
 }
 

@@ -487,6 +487,7 @@
     $('hide-after-create').checked = false;
     $('subfolder-bar').classList.add('hidden');
     $('add-modal').classList.remove('hidden');
+    updateSubmitCreateLabel();
     await loadFolders();
   }
 
@@ -551,12 +552,40 @@
     };
   }
 
+  function updateSubmitCreateLabel() {
+    const btn = $('btn-submit-create');
+    if (!btn || btn.disabled) return;
+    const validCount = state.parsedItems.filter((it) => !it.error && it.url).length;
+    if (validCount > 0) {
+      btn.textContent = `确认开始下载 (${validCount})`;
+    } else {
+      btn.textContent = '解析并创建任务';
+    }
+  }
+
+  function appendParsedItems(newItems) {
+    const incoming = Array.isArray(newItems) ? newItems : [];
+    const existingUrls = new Set(state.parsedItems.map((it) => it.url).filter(Boolean));
+    for (const raw of incoming) {
+      if (raw.url && existingUrls.has(raw.url)) continue;
+      const item = { ...raw };
+      if (Array.isArray(item.sub_files) && item.sub_files.length > 1) {
+        item._expanded = true;
+      }
+      state.parsedItems.push(item);
+      if (item.url) existingUrls.add(item.url);
+    }
+    renderParsedPreview();
+    updateSubmitCreateLabel();
+  }
+
   function renderParsedPreview() {
     const wrap = $('parsed-preview');
     const list = $('parsed-list');
     $('parsed-count').textContent = state.parsedItems.length;
     if (!state.parsedItems.length) {
       wrap.classList.add('hidden');
+      updateSubmitCreateLabel();
       return;
     }
     wrap.classList.remove('hidden');
@@ -712,7 +741,7 @@
     const lines = $('links-textarea').value.split('\n').map((s) => s.trim()).filter(Boolean);
     if (!lines.length) {
       toast('请先粘贴下载链接', 'err');
-      return;
+      return false;
     }
     const btn = $('btn-parse-links');
     btn.disabled = true;
@@ -723,10 +752,11 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ urls: lines }),
       });
-      state.parsedItems = state.parsedItems.concat(data.items || []);
-      renderParsedPreview();
+      appendParsedItems(data.items || []);
+      return true;
     } catch (err) {
       toast(err.message, 'err');
+      return false;
     } finally {
       btn.disabled = false;
       btn.textContent = '解析预览';
@@ -740,9 +770,13 @@
     toast(`正在解析 ${fileList.length} 个种子文件...`);
     try {
       const data = await api('/api/tasks/parse-torrent', { method: 'POST', body: fd });
-      state.parsedItems = state.parsedItems.concat(data.items || []);
-      renderParsedPreview();
-      toast('种子解析完成', 'ok');
+      appendParsedItems(data.items || []);
+      const multiCount = (data.items || []).filter((it) => Array.isArray(it.sub_files) && it.sub_files.length > 1).length;
+      if (multiCount > 0) {
+        toast('种子解析完成，请勾选要下载的文件后再点「确认开始下载」', 'ok');
+      } else {
+        toast('种子解析完成，请点击「确认开始下载」', 'ok');
+      }
     } catch (err) {
       toast(err.message, 'err');
     }
@@ -755,26 +789,52 @@
     const folderPath = opt?.dataset?.path || '';
     const hideAfter = $('hide-after-create').checked;
 
-    const validParsed = state.parsedItems.filter((it) => !it.error && it.url);
     const rawLines = $('links-textarea').value.split('\n').map((s) => s.trim()).filter(Boolean);
+
+    // 如果用户直接贴了链接点提交，先自动解析；遇到多文件种子/磁力则停下来让用户选文件
+    if (state.parsedItems.filter((it) => !it.error && it.url).length === 0 && rawLines.length > 0) {
+      const btn = $('btn-submit-create');
+      btn.disabled = true;
+      btn.textContent = '正在解析链接...';
+      const ok = await parseLinks();
+      btn.disabled = false;
+      updateSubmitCreateLabel();
+      if (!ok) return;
+
+      const parsedValid = state.parsedItems.filter((it) => !it.error && it.url);
+      const hasMulti = parsedValid.some((it) => Array.isArray(it.sub_files) && it.sub_files.length > 1);
+      const hasErr = state.parsedItems.some((it) => it.error);
+      if (hasMulti || hasErr) {
+        $('parsed-preview').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (hasMulti) {
+          toast('已解析多文件种子，请勾选需要下载的文件后再点「确认开始下载」', 'ok');
+        }
+        return;
+      }
+      // 全部为单文件直链且无错误，继续直接创建
+    }
+
+    const validParsed = state.parsedItems.filter((it) => !it.error && it.url);
+    if (validParsed.length === 0) {
+      toast('请先粘贴链接或上传 .torrent 种子', 'err');
+      return;
+    }
+
+    for (const it of validParsed) {
+      if (Array.isArray(it.sub_files) && it.sub_files.length > 0) {
+        const selCount = it.sub_files.filter((sf) => sf.selected !== false).length;
+        if (selCount === 0) {
+          toast(`任务「${it.name}」至少需要勾选 1 个文件`, 'err');
+          return;
+        }
+      }
+    }
 
     const payload = {
       parent_folder_id: folderId,
       parent_folder_path: folderPath,
       hide_after_create: hideAfter,
-    };
-
-    if (validParsed.length > 0) {
-      for (const it of validParsed) {
-        if (Array.isArray(it.sub_files) && it.sub_files.length > 0) {
-          const selCount = it.sub_files.filter((sf) => sf.selected !== false).length;
-          if (selCount === 0) {
-            toast(`任务「${it.name}」至少需要勾选 1 个文件`, 'err');
-            return;
-          }
-        }
-      }
-      payload.items = validParsed.map((it) => {
+      items: validParsed.map((it) => {
         const sum = itemSelectionSummary(it);
         let subFileIndex = '';
         if (Array.isArray(it.sub_files) && it.sub_files.length > 0) {
@@ -796,13 +856,8 @@
           sub_file_index: subFileIndex,
           mime_type: it.mime_type,
         };
-      });
-    } else if (rawLines.length > 0) {
-      payload.urls = rawLines;
-    } else {
-      toast('请先粘贴链接或上传 .torrent 种子', 'err');
-      return;
-    }
+      }),
+    };
 
     const btn = $('btn-submit-create');
     btn.disabled = true;
@@ -822,7 +877,6 @@
 
       if (data.succeeded > 0) {
         toast(`成功创建 ${data.succeeded} 个任务${hideAfter ? '（已加入隐藏列表）' : ''}`, 'ok');
-        // Keep only failed links in textarea for easy retry
         const failedUrls = (data.results || []).filter((r) => !r.ok).map((r) => r.url);
         $('links-textarea').value = failedUrls.join('\n');
         state.parsedItems = state.parsedItems.filter((it) => failedUrls.includes(it.url));
@@ -833,7 +887,7 @@
       toast(err.message, 'err');
     } finally {
       btn.disabled = false;
-      btn.textContent = '批量创建任务';
+      updateSubmitCreateLabel();
     }
   }
 
