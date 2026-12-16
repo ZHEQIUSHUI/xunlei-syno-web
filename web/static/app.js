@@ -1,0 +1,807 @@
+(() => {
+  const state = {
+    scope: 'main', // 'main' | 'hidden'
+    phase: 'all',
+    search: '',
+    sort: 'time_desc',
+    refreshSec: 5,
+    tasks: [],
+    selected: new Set(),
+    parsedItems: [],
+    folders: [],
+    preferences: { default_folder_id: '', default_folder_path: '', refresh_seconds: 5 },
+    pendingDeleteIds: [],
+    timer: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      credentials: 'same-origin',
+      ...opts,
+    });
+    if (res.status === 401 && !url.startsWith('/api/auth/')) {
+      showLogin();
+      throw new Error('登录已过期，请重新登录');
+    }
+    const text = await res.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch (_) {}
+    if (!res.ok) {
+      throw new Error(data.error || `请求失败 (${res.status})`);
+    }
+    return data;
+  }
+
+  function toast(msg, type = 'info') {
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = msg;
+    $('toast-container').appendChild(el);
+    setTimeout(() => el.remove(), 3400);
+  }
+
+  function formatBytes(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1);
+    const val = n / Math.pow(1024, i);
+    return `${val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2)} ${units[i]}`;
+  }
+
+  function formatETA(sec) {
+    if (sec == null || sec < 0) return '--';
+    if (sec < 60) return `${sec}秒`;
+    if (sec < 3600) return `${Math.floor(sec / 60)}分${sec % 60}秒`;
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return `${h}时${m}分`;
+  }
+
+  function phaseLabel(phase, stale) {
+    if (stale) return '已失效';
+    return {
+      running: '下载中',
+      pending: '等待中',
+      paused: '已暂停',
+      complete: '已完成',
+      error: '失败',
+    }[phase] || phase;
+  }
+
+  function escapeHTML(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function showLogin() {
+    stopPolling();
+    $('app-view').classList.add('hidden');
+    $('login-view').classList.remove('hidden');
+    $('login-password').focus();
+  }
+
+  async function showApp() {
+    $('login-view').classList.add('hidden');
+    $('app-view').classList.remove('hidden');
+
+    const params = new URLSearchParams(window.location.search);
+    const next = params.get('next');
+    if (next && next.startsWith('/native')) {
+      window.location.href = next;
+      return;
+    }
+
+    await loadStatus();
+    await loadTasks();
+    startPolling();
+  }
+
+  function startPolling() {
+    stopPolling();
+    if (state.refreshSec > 0) {
+      state.timer = setInterval(() => {
+        if (!document.hidden && $('add-modal').classList.contains('hidden')) {
+          loadTasks(true);
+        }
+      }, state.refreshSec * 1000);
+    }
+  }
+
+  function stopPolling() {
+    if (state.timer) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
+  }
+
+  async function loadStatus() {
+    try {
+      const data = await api('/api/status');
+      state.preferences = data.preferences || state.preferences;
+      if (typeof state.preferences.refresh_seconds === 'number') {
+        state.refreshSec = state.preferences.refresh_seconds;
+        $('refresh-select').value = String(state.refreshSec);
+      }
+
+      const pill = $('status-badge');
+      const banner = $('alert-banner');
+      if (!data.socket?.available) {
+        pill.className = 'status-pill status-err';
+        pill.textContent = 'Socket 未就绪';
+        $('alert-text').textContent = data.socket?.message || '无法连接群晖迅雷 Socket';
+        banner.classList.remove('hidden');
+      } else if (!data.device?.logged_in) {
+        pill.className = 'status-pill status-warn';
+        pill.textContent = '迅雷未扫码';
+        $('alert-text').textContent = data.device_error || '官方迅雷尚未登录账号，请先打开原生迅雷界面扫码绑定。';
+        banner.classList.remove('hidden');
+      } else {
+        pill.className = 'status-pill status-ok';
+        pill.textContent = data.device.device_name ? `在线 · ${data.device.device_name}` : '迅雷在线';
+        banner.classList.add('hidden');
+      }
+
+      if (data.about?.quota_free > 0) {
+        $('metric-free').textContent = formatBytes(data.about.quota_free);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  async function loadTasks(silent = false) {
+    try {
+      const data = await api(`/api/tasks?scope=${state.scope}`);
+      if (data.xunlei_logged_in === false) {
+        $('alert-text').textContent = data.error || '官方迅雷尚未登录账号，请打开原生迅雷界面扫码。';
+        $('alert-banner').classList.remove('hidden');
+      }
+      state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+
+      const validIds = new Set(state.tasks.map((t) => t.id));
+      for (const id of [...state.selected]) {
+        if (!validIds.has(id)) state.selected.delete(id);
+      }
+
+      const sum = data.summary || {};
+      document.querySelectorAll('[data-count]').forEach((el) => {
+        const key = el.getAttribute('data-count');
+        el.textContent = sum[key] ?? 0;
+      });
+      if (state.scope === 'main') {
+        $('metric-speed').textContent = `${formatBytes(sum.total_speed || 0)}/s`;
+        $('metric-active').textContent = (sum.running || 0) + (sum.pending || 0);
+      }
+
+      renderTasks();
+    } catch (err) {
+      if (!silent) toast(err.message, 'err');
+    }
+  }
+
+  function filteredTasks() {
+    let list = state.tasks.slice();
+    if (state.phase !== 'all') {
+      list = list.filter((t) => t.phase === state.phase);
+    }
+    const q = state.search.trim().toLowerCase();
+    if (q) {
+      list = list.filter((t) =>
+        (t.name || '').toLowerCase().includes(q) ||
+        (t.url || '').toLowerCase().includes(q) ||
+        (t.real_path || '').toLowerCase().includes(q)
+      );
+    }
+    list.sort((a, b) => {
+      switch (state.sort) {
+        case 'time_asc': return (a.created_time || '').localeCompare(b.created_time || '');
+        case 'progress_desc': return (b.progress || 0) - (a.progress || 0);
+        case 'size_desc': return (b.file_size || 0) - (a.file_size || 0);
+        case 'name_asc': return (a.name || '').localeCompare(b.name || '', 'zh-CN');
+        default: return (b.created_time || '').localeCompare(a.created_time || '');
+      }
+    });
+    return list;
+  }
+
+  function renderTasks() {
+    const list = filteredTasks();
+    const container = $('task-list');
+
+    updateSelectionBar(list);
+
+    if (list.length === 0) {
+      container.innerHTML = `<div class="empty-state">${
+        state.scope === 'hidden' ? '暂无隐藏任务' : '当前条件下没有下载任务'
+      }</div>`;
+      return;
+    }
+
+    container.innerHTML = list.map((t) => {
+      const checked = state.selected.has(t.id) ? 'checked' : '';
+      const selClass = state.selected.has(t.id) ? 'selected' : '';
+      const staleClass = t.stale ? 'stale' : '';
+      const progress = t.progress || 0;
+      const speedHTML = t.phase === 'running'
+        ? `<span class="speed-text">↓ ${formatBytes(t.speed)}/s${t.speedup_speed > 0 ? ` (+${formatBytes(t.speedup_speed)}/s 加速)` : ''}</span>`
+        : '';
+      const etaHTML = t.phase === 'running' && t.eta >= 0 ? `<span>剩余 ${formatETA(t.eta)}</span>` : '';
+      const pathText = t.real_path || t.parent_folder_path || '';
+      const msgHTML = t.message ? `<span class="error-text">${escapeHTML(t.message)}</span>` : '';
+
+      const actionBtns = [];
+      if (!t.stale) {
+        if (t.phase === 'running' || t.phase === 'pending') {
+          actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="pause" data-id="${escapeHTML(t.id)}">暂停</button>`);
+        } else if (t.phase === 'paused') {
+          actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="resume" data-id="${escapeHTML(t.id)}">继续</button>`);
+        } else if (t.phase === 'error') {
+          actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="retry" data-id="${escapeHTML(t.id)}">重试</button>`);
+        }
+      }
+      if (state.scope === 'hidden') {
+        actionBtns.push(`<button class="btn btn-sm btn-primary" data-row-act="unhide" data-id="${escapeHTML(t.id)}">找回</button>`);
+      } else {
+        actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="hide" data-id="${escapeHTML(t.id)}">隐藏</button>`);
+      }
+      actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="delete" data-id="${escapeHTML(t.id)}">删除</button>`);
+
+      return `
+        <article class="task-card ${selClass} ${staleClass}">
+          <input type="checkbox" class="task-check" data-id="${escapeHTML(t.id)}" ${checked}>
+          <div class="task-main">
+            <div class="task-title-row">
+              <span class="phase-badge phase-${escapeHTML(t.phase)}">${phaseLabel(t.phase, t.stale)}</span>
+              <span class="task-name">${escapeHTML(t.name || t.id)}</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill ${escapeHTML(t.phase)}" style="width:${progress}%"></div>
+            </div>
+            <div class="task-meta">
+              <span>${progress}% · ${formatBytes(t.download_size)} / ${formatBytes(t.file_size)}</span>
+              ${speedHTML}
+              ${etaHTML}
+              ${pathText ? `<span title="保存位置">${escapeHTML(pathText)}</span>` : ''}
+              ${msgHTML}
+            </div>
+          </div>
+          <div class="task-actions">${actionBtns.join('')}</div>
+        </article>`;
+    }).join('');
+  }
+
+  function updateSelectionBar(visibleList) {
+    const count = state.selected.size;
+    const allChecked = visibleList.length > 0 && visibleList.every((t) => state.selected.has(t.id));
+    $('select-all-checkbox').checked = allChecked;
+
+    if (count > 0) {
+      $('selected-indicator').classList.remove('hidden');
+      $('selected-indicator').querySelector('strong').textContent = count;
+      $('batch-actions').classList.remove('hidden');
+    } else {
+      $('selected-indicator').classList.add('hidden');
+      $('batch-actions').classList.add('hidden');
+    }
+
+    $('btn-batch-hide').classList.toggle('hidden', state.scope === 'hidden');
+    $('btn-batch-unhide').classList.toggle('hidden', state.scope !== 'hidden');
+  }
+
+  function switchScope(scope) {
+    state.scope = scope;
+    state.phase = 'all';
+    state.selected.clear();
+    document.querySelectorAll('#phase-tabs .tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.phase === 'all');
+    });
+    $('hidden-banner').classList.toggle('hidden', scope !== 'hidden');
+    $('more-menu').classList.add('hidden');
+    loadTasks();
+  }
+
+  async function runBatchAction(action, ids, deleteFiles = false) {
+    if (!ids.length) return;
+    try {
+      const res = await api('/api/tasks/batch-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ids, delete_files: deleteFiles }),
+      });
+      const labels = {
+        pause: '暂停',
+        resume: '开始',
+        retry: '重试',
+        delete: '删除',
+        hide: '隐藏',
+        unhide: '取消隐藏',
+      };
+      if (res.failed > 0) {
+        toast(`${labels[action]}完成：成功 ${res.succeeded}，失败 ${res.failed}`, 'err');
+      } else {
+        toast(`已${labels[action]} ${res.succeeded} 个任务`, 'ok');
+      }
+      state.selected.clear();
+      await loadTasks();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  // Batch Add Modal logic
+  async function openAddModal() {
+    state.parsedItems = [];
+    $('links-textarea').value = '';
+    $('parsed-preview').classList.add('hidden');
+    $('parsed-list').innerHTML = '';
+    $('create-result').classList.add('hidden');
+    $('hide-after-create').checked = false;
+    $('subfolder-bar').classList.add('hidden');
+    $('add-modal').classList.remove('hidden');
+    await loadFolders();
+  }
+
+  async function loadFolders() {
+    const sel = $('folder-select');
+    sel.innerHTML = '<option value="">加载目录中...</option>';
+    try {
+      const data = await api('/api/paths');
+      state.folders = data.paths || [];
+      const pref = data.preferences || state.preferences;
+      if (!state.folders.length) {
+        sel.innerHTML = '<option value="">使用迅雷默认目录</option>';
+        return;
+      }
+      sel.innerHTML = state.folders
+        .map((f) => `<option value="${escapeHTML(f.id)}" data-path="${escapeHTML(f.path)}">${escapeHTML(f.path || f.name)}</option>`)
+        .join('');
+      if (pref.default_folder_id) {
+        const match = state.folders.find((f) => f.id === pref.default_folder_id);
+        if (match) sel.value = match.id;
+      }
+    } catch (err) {
+      sel.innerHTML = '<option value="">使用迅雷默认目录</option>';
+    }
+  }
+
+  async function browseSubfolders() {
+    const sel = $('folder-select');
+    const parentId = sel.value;
+    if (!parentId) return;
+    const bar = $('subfolder-bar');
+    bar.classList.remove('hidden');
+    bar.innerHTML = '<span class="hint">加载子目录...</span>';
+    try {
+      const data = await api(`/api/paths?parent_id=${encodeURIComponent(parentId)}`);
+      const subs = data.paths || [];
+      if (!subs.length) {
+        bar.innerHTML = '<span class="hint">该目录下没有子文件夹</span>';
+        return;
+      }
+      bar.innerHTML = subs.map((f) =>
+        `<button type="button" class="subfolder-chip" data-id="${escapeHTML(f.id)}" data-path="${escapeHTML(f.path)}">📁 ${escapeHTML(f.name)}</button>`
+      ).join('');
+    } catch (err) {
+      bar.innerHTML = `<span class="hint">${escapeHTML(err.message)}</span>`;
+    }
+  }
+
+  function renderParsedPreview() {
+    const wrap = $('parsed-preview');
+    const list = $('parsed-list');
+    $('parsed-count').textContent = state.parsedItems.length;
+    if (!state.parsedItems.length) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+    list.innerHTML = state.parsedItems.map((it, idx) => {
+      if (it.error) {
+        return `<div class="parsed-item err">
+          <span class="parsed-item-name">${escapeHTML(it.name || it.url)} — ${escapeHTML(it.error)}</span>
+          <button type="button" class="btn btn-link btn-sm" data-rm-parsed="${idx}">移除</button>
+        </div>`;
+      }
+      return `<div class="parsed-item">
+        <span class="parsed-item-name" title="${escapeHTML(it.url)}">${escapeHTML(it.name || it.file_name)}</span>
+        <span class="hint">${formatBytes(it.file_size)}${it.file_count > 1 ? ` · ${it.file_count}个文件` : ''}</span>
+        <button type="button" class="btn btn-link btn-sm" data-rm-parsed="${idx}">移除</button>
+      </div>`;
+    }).join('');
+  }
+
+  async function parseLinks() {
+    const lines = $('links-textarea').value.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) {
+      toast('请先粘贴下载链接', 'err');
+      return;
+    }
+    const btn = $('btn-parse-links');
+    btn.disabled = true;
+    btn.textContent = '解析中...';
+    try {
+      const data = await api('/api/tasks/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ urls: lines }),
+      });
+      state.parsedItems = state.parsedItems.concat(data.items || []);
+      renderParsedPreview();
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '解析预览';
+    }
+  }
+
+  async function uploadTorrents(fileList) {
+    if (!fileList || !fileList.length) return;
+    const fd = new FormData();
+    for (const f of fileList) fd.append('files', f);
+    toast(`正在解析 ${fileList.length} 个种子文件...`);
+    try {
+      const data = await api('/api/tasks/parse-torrent', { method: 'POST', body: fd });
+      state.parsedItems = state.parsedItems.concat(data.items || []);
+      renderParsedPreview();
+      toast('种子解析完成', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  async function submitBatchCreate() {
+    const sel = $('folder-select');
+    const opt = sel.options[sel.selectedIndex];
+    const folderId = sel.value || '';
+    const folderPath = opt?.dataset?.path || '';
+    const hideAfter = $('hide-after-create').checked;
+
+    const validParsed = state.parsedItems.filter((it) => !it.error && it.url);
+    const rawLines = $('links-textarea').value.split('\n').map((s) => s.trim()).filter(Boolean);
+
+    const payload = {
+      parent_folder_id: folderId,
+      parent_folder_path: folderPath,
+      hide_after_create: hideAfter,
+    };
+
+    if (validParsed.length > 0) {
+      payload.items = validParsed.map((it) => ({
+        url: it.url,
+        name: it.name,
+        file_name: it.file_name,
+        file_size: it.file_size,
+        file_count: it.file_count,
+        mime_type: it.mime_type,
+      }));
+    } else if (rawLines.length > 0) {
+      payload.urls = rawLines;
+    } else {
+      toast('请先粘贴链接或上传 .torrent 种子', 'err');
+      return;
+    }
+
+    const btn = $('btn-submit-create');
+    btn.disabled = true;
+    btn.textContent = '提交中...';
+    try {
+      const data = await api('/api/tasks/batch-create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const box = $('create-result');
+      box.classList.remove('hidden');
+      box.innerHTML = `<div><strong>提交完成：成功 ${data.succeeded} 条，失败 ${data.failed} 条</strong></div>` +
+        (data.results || []).map((r) =>
+          `<div style="margin-top:4px;color:${r.ok ? '#86efac' : '#fca5a5'}">${r.ok ? '✓' : '✗'} ${escapeHTML(r.name || r.url)}${r.error ? ' — ' + escapeHTML(r.error) : ''}</div>`
+        ).join('');
+
+      if (data.succeeded > 0) {
+        toast(`成功创建 ${data.succeeded} 个任务${hideAfter ? '（已加入隐藏列表）' : ''}`, 'ok');
+        // Keep only failed links in textarea for easy retry
+        const failedUrls = (data.results || []).filter((r) => !r.ok).map((r) => r.url);
+        $('links-textarea').value = failedUrls.join('\n');
+        state.parsedItems = state.parsedItems.filter((it) => failedUrls.includes(it.url));
+        renderParsedPreview();
+        await loadTasks();
+      }
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '批量创建任务';
+    }
+  }
+
+  async function openSettingsModal() {
+    $('more-menu').classList.add('hidden');
+    $('settings-modal').classList.remove('hidden');
+    $('diag-info').textContent = '加载中...';
+    try {
+      const data = await api('/api/status');
+      $('diag-info').innerHTML = `
+        <div><strong>Socket 路径：</strong>${escapeHTML(data.socket?.endpoint)}</div>
+        <div><strong>Socket 状态：</strong>${data.socket?.available ? '正常连接' : escapeHTML(data.socket?.message)}</div>
+        <div><strong>迅雷账号状态：</strong>${data.device?.logged_in ? `已绑定 (${escapeHTML(data.device.device_name || data.device.space)})` : '未登录（请打开原生迅雷界面扫码）'}</div>
+      `;
+    } catch (err) {
+      $('diag-info').textContent = err.message;
+    }
+  }
+
+  // Event bindings
+  $('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('login-error');
+    errEl.classList.add('hidden');
+    const btn = $('login-submit');
+    btn.disabled = true;
+    try {
+      await api('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          password: $('login-password').value,
+          remember: $('login-remember').checked,
+        }),
+      });
+      $('login-password').value = '';
+      await showApp();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('brand-home').addEventListener('click', () => switchScope('main'));
+  $('btn-back-main').addEventListener('click', () => switchScope('main'));
+
+  $('btn-more-menu').addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('more-menu').classList.toggle('hidden');
+  });
+  document.addEventListener('click', () => $('more-menu').classList.add('hidden'));
+
+  document.querySelectorAll('[data-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => switchScope(btn.dataset.nav));
+  });
+
+  $('btn-open-add').addEventListener('click', openAddModal);
+  $('btn-open-settings').addEventListener('click', openSettingsModal);
+  $('btn-logout').addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST' });
+    showLogin();
+  });
+
+  $('btn-prune-hidden').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/hidden/prune', { method: 'POST' });
+      toast(`已清理 ${res.removed} 条失效隐藏记录`, 'ok');
+      await loadTasks();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  // Tabs & toolbar controls
+  $('phase-tabs').addEventListener('click', (e) => {
+    const tab = e.target.closest('.tab');
+    if (!tab) return;
+    state.phase = tab.dataset.phase;
+    document.querySelectorAll('#phase-tabs .tab').forEach((b) => b.classList.toggle('active', b === tab));
+    renderTasks();
+  });
+
+  $('search-input').addEventListener('input', (e) => {
+    state.search = e.target.value;
+    renderTasks();
+  });
+
+  $('sort-select').addEventListener('change', (e) => {
+    state.sort = e.target.value;
+    renderTasks();
+  });
+
+  $('refresh-select').addEventListener('change', async (e) => {
+    state.refreshSec = Number(e.target.value);
+    startPolling();
+    try {
+      await api('/api/preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...state.preferences, refresh_seconds: state.refreshSec }),
+      });
+    } catch (_) {}
+  });
+
+  $('btn-refresh').addEventListener('click', () => {
+    loadStatus();
+    loadTasks();
+  });
+
+  // Selection actions
+  $('select-all-checkbox').addEventListener('change', (e) => {
+    const list = filteredTasks();
+    if (e.target.checked) list.forEach((t) => state.selected.add(t.id));
+    else list.forEach((t) => state.selected.delete(t.id));
+    renderTasks();
+  });
+
+  $('btn-select-invert').addEventListener('click', () => {
+    for (const t of filteredTasks()) {
+      if (state.selected.has(t.id)) state.selected.delete(t.id);
+      else state.selected.add(t.id);
+    }
+    renderTasks();
+  });
+
+  $('btn-select-complete').addEventListener('click', () => {
+    state.selected.clear();
+    filteredTasks().filter((t) => t.phase === 'complete').forEach((t) => state.selected.add(t.id));
+    renderTasks();
+  });
+
+  $('btn-select-error').addEventListener('click', () => {
+    state.selected.clear();
+    filteredTasks().filter((t) => t.phase === 'error').forEach((t) => state.selected.add(t.id));
+    renderTasks();
+  });
+
+  $('batch-actions').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-batch]');
+    if (!btn) return;
+    const act = btn.dataset.batch;
+    const ids = [...state.selected];
+    if (act === 'delete') {
+      openDeleteModal(ids);
+    } else {
+      runBatchAction(act, ids);
+    }
+  });
+
+  // Task list delegation
+  $('task-list').addEventListener('change', (e) => {
+    if (!e.target.classList.contains('task-check')) return;
+    const id = e.target.dataset.id;
+    if (e.target.checked) state.selected.add(id);
+    else state.selected.delete(id);
+    renderTasks();
+  });
+
+  $('task-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-row-act]');
+    if (!btn) return;
+    const act = btn.dataset.rowAct;
+    const id = btn.dataset.id;
+    if (act === 'delete') openDeleteModal([id]);
+    else runBatchAction(act, [id]);
+  });
+
+  function openDeleteModal(ids) {
+    state.pendingDeleteIds = ids;
+    $('delete-confirm-text').textContent = `确定要删除选中的 ${ids.length} 个任务吗？`;
+    $('delete-files-checkbox').checked = false;
+    $('delete-modal').classList.remove('hidden');
+  }
+
+  $('btn-confirm-delete').addEventListener('click', async () => {
+    const ids = state.pendingDeleteIds.slice();
+    const delFiles = $('delete-files-checkbox').checked;
+    $('delete-modal').classList.add('hidden');
+    await runBatchAction('delete', ids, delFiles);
+  });
+
+  // Modal close handlers
+  document.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
+  });
+  document.querySelectorAll('.modal-backdrop').forEach((bg) => {
+    bg.addEventListener('click', (e) => {
+      if (e.target === bg) bg.classList.add('hidden');
+    });
+  });
+
+  // Add modal tabs & torrent dropzone
+  document.querySelectorAll('[data-addtab]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const target = tab.dataset.addtab;
+      document.querySelectorAll('[data-addtab]').forEach((b) => b.classList.toggle('active', b === tab));
+      $('add-tab-links').classList.toggle('hidden', target !== 'links');
+      $('add-tab-torrent').classList.toggle('hidden', target !== 'torrent');
+    });
+  });
+
+  $('btn-parse-links').addEventListener('click', parseLinks);
+  $('btn-clear-parsed').addEventListener('click', () => {
+    state.parsedItems = [];
+    renderParsedPreview();
+  });
+  $('parsed-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-rm-parsed]');
+    if (!btn) return;
+    state.parsedItems.splice(Number(btn.dataset.rmParsed), 1);
+    renderParsedPreview();
+  });
+
+  const dz = $('torrent-dropzone');
+  const ti = $('torrent-input');
+  dz.addEventListener('click', () => ti.click());
+  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+  dz.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    uploadTorrents(e.dataTransfer.files);
+  });
+  ti.addEventListener('change', (e) => {
+    uploadTorrents(e.target.files);
+    ti.value = '';
+  });
+
+  $('btn-browse-sub').addEventListener('click', browseSubfolders);
+  $('subfolder-bar').addEventListener('click', (e) => {
+    const chip = e.target.closest('.subfolder-chip');
+    if (!chip) return;
+    const sel = $('folder-select');
+    const id = chip.dataset.id;
+    const path = chip.dataset.path;
+    let opt = [...sel.options].find((o) => o.value === id);
+    if (!opt) {
+      opt = document.createElement('option');
+      opt.value = id;
+      opt.dataset.path = path;
+      opt.textContent = path;
+      sel.appendChild(opt);
+    }
+    sel.value = id;
+    browseSubfolders();
+  });
+
+  $('btn-submit-create').addEventListener('click', submitBatchCreate);
+
+  // Change password
+  $('password-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cur = $('pwd-current').value;
+    const nw = $('pwd-new').value;
+    const cf = $('pwd-confirm').value;
+    if (nw !== cf) {
+      toast('两次输入的新密码不一致', 'err');
+      return;
+    }
+    try {
+      await api('/api/auth/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_password: cur, new_password: nw }),
+      });
+      $('pwd-current').value = '';
+      $('pwd-new').value = '';
+      $('pwd-confirm').value = '';
+      toast('访问密码已更新', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+
+  // Boot
+  (async () => {
+    try {
+      const res = await api('/api/auth/status');
+      if (res.authenticated) await showApp();
+      else showLogin();
+    } catch (_) {
+      showLogin();
+    }
+  })();
+})();

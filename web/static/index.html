@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>迅雷下载管理</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- 登录页 -->
+  <div id="login-view" class="login-shell hidden">
+    <div class="login-card">
+      <div class="login-logo">
+        <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+        </svg>
+      </div>
+      <h1>群晖迅雷管理端</h1>
+      <p class="login-sub">请输入访问密码继续</p>
+      <form id="login-form">
+        <div class="field">
+          <input id="login-password" type="password" placeholder="访问密码" autocomplete="current-password" required autofocus>
+        </div>
+        <label class="checkbox-row">
+          <input id="login-remember" type="checkbox" checked>
+          <span>30 天内免登录</span>
+        </label>
+        <div id="login-error" class="form-error hidden"></div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-block">进入管理面板</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 主应用 -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand" id="brand-home" title="返回下载任务">
+          <span class="brand-icon">⚡</span>
+          <span class="brand-title">迅雷管理</span>
+        </div>
+        <div id="status-badge" class="status-pill status-loading">连接中...</div>
+        <div class="metrics" id="top-metrics">
+          <span class="metric" title="当前总下载速度">↓ <strong id="metric-speed">0 B/s</strong></span>
+          <span class="metric" title="活跃下载任务数">活跃 <strong id="metric-active">0</strong></span>
+          <span class="metric hide-sm" title="可用磁盘空间">剩余 <strong id="metric-free">--</strong></span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-open-add" class="btn btn-primary">+ 批量新增</button>
+        <div class="dropdown" id="more-dropdown">
+          <button id="btn-more-menu" class="btn btn-ghost">更多 ▾</button>
+          <div class="dropdown-menu hidden" id="more-menu">
+            <button class="dropdown-item" data-nav="main">下载任务（主列表）</button>
+            <button class="dropdown-item" data-nav="hidden">隐藏任务</button>
+            <div class="dropdown-divider"></div>
+            <a class="dropdown-item" href="/native/" target="_blank" rel="noopener">原生迅雷界面 ↗</a>
+            <button class="dropdown-item" id="btn-open-settings">系统设置</button>
+            <div class="dropdown-divider"></div>
+            <button class="dropdown-item danger" id="btn-logout">退出登录</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 告警横幅（Socket 异常或官方迅雷未扫码登录） -->
+    <div id="alert-banner" class="alert-banner hidden">
+      <span id="alert-text"></span>
+      <a href="/native/" target="_blank" rel="noopener" class="btn btn-sm btn-primary">打开原生迅雷 ↗</a>
+    </div>
+
+    <!-- 隐藏任务模式提示条 -->
+    <div id="hidden-banner" class="hidden-banner hidden">
+      <div class="hidden-banner-info">
+        <strong>隐藏任务区</strong>
+        <span>此处任务在主列表不可见，底层迅雷仍正常后台下载。</span>
+      </div>
+      <div class="hidden-banner-actions">
+        <button id="btn-prune-hidden" class="btn btn-sm btn-ghost">清理失效记录</button>
+        <button id="btn-back-main" class="btn btn-sm btn-secondary">返回主列表</button>
+      </div>
+    </div>
+
+    <main class="container">
+      <!-- 筛选与搜索栏 -->
+      <section class="toolbar">
+        <div class="tabs" id="phase-tabs">
+          <button class="tab active" data-phase="all">全部 <span class="tab-count" data-count="total">0</span></button>
+          <button class="tab" data-phase="running">下载中 <span class="tab-count" data-count="running">0</span></button>
+          <button class="tab" data-phase="pending">等待中 <span class="tab-count" data-count="pending">0</span></button>
+          <button class="tab" data-phase="paused">已暂停 <span class="tab-count" data-count="paused">0</span></button>
+          <button class="tab" data-phase="complete">已完成 <span class="tab-count" data-count="complete">0</span></button>
+          <button class="tab" data-phase="error">失败 <span class="tab-count" data-count="error">0</span></button>
+        </div>
+
+        <div class="toolbar-controls">
+          <input id="search-input" type="search" class="input-search" placeholder="搜索文件名或链接...">
+          <select id="sort-select" class="select-sm" title="排序方式">
+            <option value="time_desc">最新创建</option>
+            <option value="time_asc">最早创建</option>
+            <option value="progress_desc">进度高→低</option>
+            <option value="size_desc">体积大→小</option>
+            <option value="name_asc">名称 A→Z</option>
+          </select>
+          <select id="refresh-select" class="select-sm" title="自动刷新间隔">
+            <option value="3">每 3 秒</option>
+            <option value="5" selected>每 5 秒</option>
+            <option value="10">每 10 秒</option>
+            <option value="0">手动刷新</option>
+          </select>
+          <button id="btn-refresh" class="btn btn-ghost btn-sm" title="立即刷新">刷新</button>
+        </div>
+      </section>
+
+      <!-- 批量选择与操作栏 -->
+      <section class="selection-bar">
+        <div class="selection-left">
+          <label class="checkbox-row">
+            <input id="select-all-checkbox" type="checkbox">
+            <span>全选</span>
+          </label>
+          <button id="btn-select-invert" class="btn btn-link btn-sm">反选</button>
+          <button id="btn-select-complete" class="btn btn-link btn-sm">选已完成</button>
+          <button id="btn-select-error" class="btn btn-link btn-sm">选失败</button>
+          <span id="selected-indicator" class="selected-indicator hidden">已选 <strong>0</strong> 项</span>
+        </div>
+        <div id="batch-actions" class="batch-actions hidden">
+          <button class="btn btn-sm btn-secondary" data-batch="resume">开始</button>
+          <button class="btn btn-sm btn-secondary" data-batch="pause">暂停</button>
+          <button class="btn btn-sm btn-secondary" data-batch="retry">重试</button>
+          <button class="btn btn-sm btn-secondary" id="btn-batch-hide" data-batch="hide">隐藏</button>
+          <button class="btn btn-sm btn-primary hidden" id="btn-batch-unhide" data-batch="unhide">取消隐藏</button>
+          <button class="btn btn-sm btn-danger" data-batch="delete">删除</button>
+        </div>
+      </section>
+
+      <!-- 任务列表 -->
+      <section id="task-list" class="task-list">
+        <div class="empty-state">加载中...</div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 批量新增弹窗 -->
+  <div id="add-modal" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>批量新增下载任务</h2>
+        <button class="modal-close" data-close="add-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-tabs">
+          <button class="modal-tab active" data-addtab="links">批量链接</button>
+          <button class="modal-tab" data-addtab="torrent">批量 .torrent 种子</button>
+        </div>
+
+        <!-- 链接模式 -->
+        <div id="add-tab-links">
+          <textarea id="links-textarea" rows="6" placeholder="每行粘贴一条下载链接，支持 magnet:? / thunder:// / http(s):// / ed2k:// / ftp://&#10;提交时自动去重与去空行"></textarea>
+          <div class="inline-actions">
+            <button id="btn-parse-links" class="btn btn-secondary btn-sm">解析预览</button>
+            <span class="hint">也可不预览直接点击下方「批量创建」</span>
+          </div>
+        </div>
+
+        <!-- 种子模式 -->
+        <div id="add-tab-torrent" class="hidden">
+          <div id="torrent-dropzone" class="dropzone">
+            <input id="torrent-input" type="file" accept=".torrent" multiple hidden>
+            <p><strong>点击选择</strong>或将多个 <code>.torrent</code> 种子文件拖拽到此处</p>
+            <span class="hint">将自动上传至群晖迅雷解析磁力与文件信息</span>
+          </div>
+        </div>
+
+        <!-- 解析预览列表 -->
+        <div id="parsed-preview" class="parsed-preview hidden">
+          <div class="preview-header">
+            <span>解析结果 (<strong id="parsed-count">0</strong>)</span>
+            <button id="btn-clear-parsed" class="btn btn-link btn-sm">清空列表</button>
+          </div>
+          <div id="parsed-list" class="parsed-list"></div>
+        </div>
+
+        <!-- 保存目录与选项 -->
+        <div class="form-grid">
+          <div class="field">
+            <label>保存目录</label>
+            <div class="folder-picker">
+              <select id="folder-select"></select>
+              <button id="btn-browse-sub" type="button" class="btn btn-ghost btn-sm" title="浏览子目录">子目录</button>
+            </div>
+            <div id="subfolder-bar" class="subfolder-bar hidden"></div>
+          </div>
+          <div class="field field-align-end">
+            <label class="checkbox-row">
+              <input id="hide-after-create" type="checkbox">
+              <span>创建后直接加入「隐藏任务」</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 提交结果明细 -->
+        <div id="create-result" class="create-result hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close="add-modal">关闭</button>
+        <button id="btn-submit-create" class="btn btn-primary">批量创建任务</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 删除确认弹窗 -->
+  <div id="delete-modal" class="modal-backdrop hidden">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2>确认删除任务</h2>
+        <button class="modal-close" data-close="delete-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="delete-confirm-text">确定要删除选中的任务吗？</p>
+        <label class="checkbox-row danger-check">
+          <input id="delete-files-checkbox" type="checkbox">
+          <span>同时删除群晖本地已下载文件（不可恢复）</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close="delete-modal">取消</button>
+        <button id="btn-confirm-delete" class="btn btn-danger">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 系统设置弹窗 -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2>系统设置</h2>
+        <button class="modal-close" data-close="settings-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-section">
+          <h3>连接诊断</h3>
+          <div id="diag-info" class="diag-box">加载中...</div>
+        </div>
+        <div class="settings-section">
+          <h3>修改访问密码</h3>
+          <form id="password-form">
+            <div class="field">
+              <input id="pwd-current" type="password" placeholder="当前密码" required>
+            </div>
+            <div class="field">
+              <input id="pwd-new" type="password" placeholder="新密码（至少 4 位）" minlength="4" required>
+            </div>
+            <div class="field">
+              <input id="pwd-confirm" type="password" placeholder="确认新密码" minlength="4" required>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">保存新密码</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 提示 -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

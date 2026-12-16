@@ -1,0 +1,18 @@
+services:
+  xunlei-syno-web:
+    build: .
+    image: xunlei-syno-web:latest
+    container_name: xunlei-syno-web
+    restart: unless-stopped
+    ports:
+      - "2345:2345"
+    environment:
+      - PORT=2345
+      - APP_PASSWORD=请修改为你的强密码
+      - XUNLEI_SOCK=/run/xunlei/pan-xunlei-com.sock
+      - DATA_DIR=/app/data
+      - TZ=Asia/Shanghai
+    volumes:
+      # 挂载目录而非单个 .sock 文件，这样官方迅雷重启/升级重建 socket 时容器无需重启
+      - /var/packages/pan-xunlei-com/target/var:/run/xunlei
+      - ./data:/app/data
