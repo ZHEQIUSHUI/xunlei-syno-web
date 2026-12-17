@@ -494,9 +494,6 @@
     $('add-advanced-box').classList.add('hidden');
     $('btn-add-advanced').textContent = '高级选项 ▾';
     $('subfolder-bar').classList.add('hidden');
-    list.querySelectorAll('.subfold-check[data-indeterminate="1"]').forEach((cb) => {
-      cb.indeterminate = true;
-    });
     updateSubmitCreateButton();
   }
 
@@ -1654,7 +1651,7 @@
       const prefix = e.target.dataset.dirPath + '/';
       if (it && Array.isArray(it.sub_files)) {
         for (const sf of it.sub_files) {
-          const p = (sf.path || sf.name || '').replace(/^\/+/, '');
+          const p = String(sf.path || sf.name || '').split('/').filter(Boolean).join('/');
           if (p.startsWith(prefix)) sf.selected = e.target.checked;
         }
         renderParsedPreview();
