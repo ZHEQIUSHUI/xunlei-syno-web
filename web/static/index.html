@@ -56,8 +56,8 @@
         <div class="dropdown" id="more-dropdown">
           <button id="btn-more-menu" class="btn btn-ghost">更多 ▾</button>
           <div class="dropdown-menu hidden" id="more-menu">
-            <button class="dropdown-item" data-nav="main">下载任务（主列表）</button>
-            <button class="dropdown-item" data-nav="hidden">隐藏任务</button>
+            <button class="dropdown-item" data-nav="main">下载任务</button>
+            <button class="dropdown-item" data-nav="hidden">历史归档</button>
             <div class="dropdown-divider"></div>
             <a class="dropdown-item" href="/native/" target="_blank" rel="noopener">原生迅雷界面 ↗</a>
             <button class="dropdown-item" id="btn-open-settings">系统设置</button>
@@ -74,11 +74,11 @@
       <a href="/native/" target="_blank" rel="noopener" class="btn btn-sm btn-primary">打开原生迅雷 ↗</a>
     </div>
 
-    <!-- 隐藏任务模式提示条 -->
+    <!-- 归档视图提示条 -->
     <div id="hidden-banner" class="hidden-banner hidden">
       <div class="hidden-banner-info">
-        <strong>隐藏任务区</strong>
-        <span>此处任务在主列表不可见，底层迅雷仍正常后台下载。</span>
+        <strong>历史归档</strong>
+        <span>此处任务不展示在主列表，底层迅雷仍正常后台下载。</span>
       </div>
       <div class="hidden-banner-actions">
         <button id="btn-prune-hidden" class="btn btn-sm btn-ghost">清理失效记录</button>
@@ -138,9 +138,14 @@
             <button class="btn btn-sm btn-secondary" data-batch="resume" disabled>开始</button>
             <button class="btn btn-sm btn-secondary" data-batch="pause" disabled>暂停</button>
             <button class="btn btn-sm btn-secondary" data-batch="retry" disabled>重试</button>
-            <button class="btn btn-sm btn-secondary" id="btn-batch-hide" data-batch="hide" disabled>隐藏</button>
-            <button class="btn btn-sm btn-primary hidden" id="btn-batch-unhide" data-batch="unhide" disabled>取消隐藏</button>
+            <button class="btn btn-sm btn-primary hidden" id="btn-batch-unhide" data-batch="unhide" disabled>移回主列表</button>
             <button class="btn btn-sm btn-danger" data-batch="delete" disabled>删除</button>
+            <div class="dropdown" id="batch-more-wrap">
+              <button id="btn-batch-more" type="button" class="btn btn-sm btn-ghost" title="更多操作" disabled>⋯</button>
+              <div class="dropdown-menu hidden" id="batch-more-menu">
+                <button type="button" class="dropdown-item" id="btn-batch-hide" data-batch="hide">移出主列表（归档）</button>
+              </div>
+            </div>
           </div>
         </section>
       </div>
@@ -185,7 +190,7 @@
           <div id="parsed-list" class="parsed-list"></div>
         </div>
 
-        <!-- 保存目录与选项 -->
+        <!-- 保存目录与高级选项（默认收起） -->
         <div class="form-grid">
           <div class="field" style="margin-bottom:0">
             <label>保存目录</label>
@@ -196,10 +201,13 @@
             <div id="subfolder-bar" class="subfolder-bar hidden"></div>
           </div>
           <div class="field" style="margin-bottom:0">
-            <label class="checkbox-row">
-              <input id="hide-after-create" type="checkbox">
-              <span>创建后直接加入「隐藏任务」</span>
-            </label>
+            <button id="btn-add-advanced" type="button" class="btn btn-link btn-sm">高级选项 ▾</button>
+            <div id="add-advanced-box" class="hidden" style="margin-top:6px">
+              <label class="checkbox-row">
+                <input id="hide-after-create" type="checkbox">
+                <span>静默归档（不显示在主列表）</span>
+              </label>
+            </div>
           </div>
         </div>
       </div>
@@ -210,21 +218,25 @@
     </div>
   </div>
 
-  <!-- 任务文件详情弹窗 -->
+  <!-- 任务文件浏览器弹窗（树形结构） -->
   <div id="detail-modal" class="modal-backdrop hidden">
     <div class="modal modal-lg">
       <div class="modal-header">
-        <h2 id="detail-title">任务详情</h2>
+        <h2 id="detail-title">文件浏览</h2>
         <button class="modal-close" data-close="detail-modal">&times;</button>
       </div>
       <div class="modal-body">
         <div id="detail-meta" class="detail-meta"></div>
-        <div class="detail-bar">
-          <div id="detail-breadcrumbs" class="breadcrumbs"></div>
-          <button id="btn-detail-refresh" type="button" class="btn btn-ghost btn-sm">刷新进度</button>
-        </div>
-        <div id="detail-file-list" class="detail-file-list">
-          <div class="empty-state">加载中...</div>
+        <div class="file-tree-box">
+          <div class="file-tree-head">
+            <span class="ft-col-name">名称</span>
+            <span class="ft-col-size">大小</span>
+            <span class="ft-col-prog">进度</span>
+            <button id="btn-detail-refresh" type="button" class="btn btn-link btn-sm" title="刷新单文件进度">刷新</button>
+          </div>
+          <div id="detail-file-list" class="file-tree-body">
+            <div class="empty-state">加载中...</div>
+          </div>
         </div>
       </div>
       <div class="modal-footer">

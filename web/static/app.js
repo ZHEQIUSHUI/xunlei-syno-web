@@ -235,7 +235,7 @@
 
     if (list.length === 0) {
       container.innerHTML = `<div class="empty-state">${
-        state.scope === 'hidden' ? '暂无隐藏任务' : '当前条件下没有下载任务'
+        state.scope === 'hidden' ? '暂无归档任务' : '当前条件下没有下载任务'
       }</div>`;
       return;
     }
@@ -268,9 +268,7 @@
         }
       }
       if (state.scope === 'hidden') {
-        actionBtns.push(`<button class="btn btn-sm btn-primary" data-row-act="unhide" data-id="${escapeHTML(t.id)}">找回</button>`);
-      } else {
-        actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="hide" data-id="${escapeHTML(t.id)}">隐藏</button>`);
+        actionBtns.push(`<button class="btn btn-sm btn-primary" data-row-act="unhide" data-id="${escapeHTML(t.id)}">移回主列表</button>`);
       }
       actionBtns.push(`<button class="btn btn-sm btn-ghost" data-row-act="delete" data-id="${escapeHTML(t.id)}">删除</button>`);
 
@@ -422,9 +420,12 @@
 
     const batchBox = $('batch-actions');
     batchBox.classList.toggle('is-disabled', count === 0);
-    batchBox.querySelectorAll('button[data-batch]').forEach((b) => {
+    batchBox.querySelectorAll('button[data-batch], #btn-batch-more').forEach((b) => {
       b.disabled = count === 0;
     });
+    if (count === 0) {
+      $('batch-more-menu').classList.add('hidden');
+    }
 
     if (count > 0) {
       $('selected-indicator').classList.remove('hidden');
@@ -434,7 +435,7 @@
       $('selected-indicator').classList.add('hidden');
     }
 
-    $('btn-batch-hide').classList.toggle('hidden', state.scope === 'hidden');
+    $('batch-more-wrap').classList.toggle('hidden', state.scope === 'hidden');
     $('btn-batch-unhide').classList.toggle('hidden', state.scope !== 'hidden');
   }
 
@@ -464,8 +465,8 @@
         resume: '开始',
         retry: '重试',
         delete: '删除',
-        hide: '隐藏',
-        unhide: '取消隐藏',
+        hide: '归档',
+        unhide: '移回主列表',
       };
       if (res.failed > 0) {
         toast(`${labels[action]}完成：成功 ${res.succeeded}，失败 ${res.failed}`, 'err');
@@ -490,7 +491,12 @@
     $('parse-status-text').textContent = '';
     $('btn-clear-all-add').classList.add('hidden');
     $('hide-after-create').checked = false;
+    $('add-advanced-box').classList.add('hidden');
+    $('btn-add-advanced').textContent = '高级选项 ▾';
     $('subfolder-bar').classList.add('hidden');
+    list.querySelectorAll('.subfold-check[data-indeterminate="1"]').forEach((cb) => {
+      cb.indeterminate = true;
+    });
     updateSubmitCreateButton();
   }
 
@@ -615,11 +621,96 @@
       : `开始下载（${readyEntries.length} 个任务）`;
   }
 
-  function formatSubfilePathHTML(rawPath, fallbackName) {
-    const p = rawPath || fallbackName || '';
-    const idx = p.lastIndexOf('/');
-    if (idx === -1) return escapeHTML(p);
-    return `<span class="subfile-dir">${escapeHTML(p.slice(0, idx + 1))}</span>${escapeHTML(p.slice(idx + 1))}`;
+  function buildSelectableTree(it) {
+    if (!it._collapsedDirs) it._collapsedDirs = new Set();
+    const root = { children: [] };
+    const dirMap = new Map();
+    const subFiles = Array.isArray(it.sub_files) ? it.sub_files : [];
+
+    subFiles.forEach((sf, sidx) => {
+      const rawPath = sf.path || sf.name || '';
+      const parts = rawPath.split('/').filter(Boolean);
+      const fileName = parts.length ? parts[parts.length - 1] : rawPath;
+      let parent = root;
+      let curPath = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        curPath = curPath ? `${curPath}/${parts[i]}` : parts[i];
+        let dirNode = dirMap.get(curPath);
+        if (!dirNode) {
+          dirNode = {
+            isDir: true,
+            dirPath: curPath,
+            name: parts[i],
+            size: 0,
+            leafIndices: [],
+            children: [],
+          };
+          dirMap.set(curPath, dirNode);
+          parent.children.push(dirNode);
+        }
+        dirNode.size += Number(sf.file_size) || 0;
+        dirNode.leafIndices.push(sidx);
+        parent = dirNode;
+      }
+      parent.children.push({
+        isDir: false,
+        name: fileName,
+        size: Number(sf.file_size) || 0,
+        sidx,
+        selected: sf.selected !== false,
+      });
+    });
+
+    const sortNodes = (arr) => {
+      arr.sort((a, b) => (b.isDir - a.isDir) || a.name.localeCompare(b.name, 'zh-CN'));
+      arr.forEach((n) => { if (n.isDir) sortNodes(n.children); });
+    };
+    sortNodes(root.children);
+    return root.children;
+  }
+
+  function renderSelectableTreeRows(nodes, it, keyAttr, depth) {
+    let html = '';
+    const collapsed = it._collapsedDirs || new Set();
+    for (const n of nodes) {
+      const pad = depth * 18;
+      if (n.isDir) {
+        const isCollapsed = collapsed.has(n.dirPath);
+        const selCount = n.leafIndices.filter((i) => it.sub_files[i]?.selected !== false).length;
+        const allSel = selCount === n.leafIndices.length && selCount > 0;
+        const partial = selCount > 0 && selCount < n.leafIndices.length;
+        const dirAttr = escapeHTML(n.dirPath);
+        html += `
+          <div class="st-row is-dir">
+            <div class="st-name-cell" style="padding-left:${pad}px">
+              <button type="button" class="st-toggle" data-sub-dir="${dirAttr}" data-key="${keyAttr}">${isCollapsed ? '▸' : '▾'}</button>
+              <input type="checkbox" class="st-check subfold-check" data-key="${keyAttr}" data-dir-path="${dirAttr}" data-indeterminate="${partial ? '1' : '0'}" ${allSel ? 'checked' : ''}>
+              <span class="st-label" data-sub-dir="${dirAttr}" data-key="${keyAttr}">
+                <span class="ft-icon">📁</span>
+                <span class="st-text" title="${dirAttr}">${escapeHTML(n.name)}</span>
+              </span>
+            </div>
+            <div class="st-size">${formatBytes(n.size)}</div>
+          </div>`;
+        if (!isCollapsed) {
+          html += renderSelectableTreeRows(n.children, it, keyAttr, depth + 1);
+        }
+      } else {
+        html += `
+          <label class="st-row">
+            <div class="st-name-cell" style="padding-left:${pad}px">
+              <span class="st-toggle"></span>
+              <input type="checkbox" class="st-check subfile-check" data-key="${keyAttr}" data-sidx="${n.sidx}" ${n.selected ? 'checked' : ''}>
+              <span class="st-label">
+                <span class="ft-icon">${fileIconFor(n.name, false)}</span>
+                <span class="st-text" title="${escapeHTML(n.name)}">${escapeHTML(n.name)}</span>
+              </span>
+            </div>
+            <div class="st-size">${formatBytes(n.size)}</div>
+          </label>`;
+      }
+    }
+    return html;
   }
 
   function renderParsedPreview() {
@@ -678,9 +769,10 @@
 
       let subHTML = '';
       if (hasSub && it._expanded) {
+        const treeNodes = buildSelectableTree(it);
         subHTML = `<div class="subfiles-panel">
           <div class="subfiles-toolbar">
-            <span class="hint">勾选本任务需要下载的文件</span>
+            <span class="hint">文件列表</span>
             <div class="subfiles-toolbar-btns">
               <button type="button" class="btn btn-link btn-sm" data-sub-bulk="all" data-key="${keyAttr}">全选</button>
               <button type="button" class="btn btn-link btn-sm" data-sub-bulk="invert" data-key="${keyAttr}">反选</button>
@@ -688,13 +780,7 @@
             </div>
           </div>
           <div class="subfiles-list">
-            ${it.sub_files.map((sf, sidx) => `
-              <label class="subfile-row">
-                <input type="checkbox" class="subfile-check" data-key="${keyAttr}" data-sidx="${sidx}" ${sf.selected !== false ? 'checked' : ''}>
-                <span class="subfile-path" title="${escapeHTML(sf.path || sf.name)}">${formatSubfilePathHTML(sf.path, sf.name)}</span>
-                <span class="subfile-size">${formatBytes(sf.file_size)}</span>
-              </label>
-            `).join('')}
+            ${renderSelectableTreeRows(treeNodes, it, keyAttr, 0)}
           </div>
         </div>`;
       }
@@ -717,24 +803,134 @@
       </div>`;
     }).join('');
 
+    list.querySelectorAll('.subfold-check[data-indeterminate="1"]').forEach((cb) => {
+      cb.indeterminate = true;
+    });
     updateSubmitCreateButton();
   }
 
-  // Task File Detail Modal
+  // Task File Tree Explorer Modal
+  function fileIconFor(name, isDir) {
+    if (isDir) return '📁';
+    const n = String(name || '');
+    if (VIDEO_EXT_RE.test(n)) return '🎬';
+    if (/\.(srt|ass|ssa|sub|vtt)$/i.test(n)) return '💬';
+    if (/\.(zip|rar|7z|tar|gz|zst|xz)$/i.test(n)) return '📦';
+    if (/\.(jpg|jpeg|png|webp|gif|bmp)$/i.test(n)) return '🖼️';
+    return '📄';
+  }
+
+  function buildTreeFromPaths(files) {
+    const root = { children: [] };
+    const dirMap = new Map();
+    const sorted = files.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-CN'));
+    for (const f of sorted) {
+      const parts = String(f.name || '').split('/').filter(Boolean);
+      if (parts.length <= 1) {
+        root.children.push({
+          key: `f:${f.id || f.name}`,
+          id: f.id || '',
+          name: parts[0] || f.name,
+          is_dir: !!f.is_dir,
+          size: f.size || 0,
+          download_size: f.download_size || 0,
+          progress: f.progress || 0,
+          phase: f.phase || 'pending',
+          children: null,
+          expanded: false,
+          loading: false,
+        });
+        continue;
+      }
+      let parent = root;
+      let curPath = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        curPath = curPath ? `${curPath}/${parts[i]}` : parts[i];
+        let dirNode = dirMap.get(curPath);
+        if (!dirNode) {
+          dirNode = {
+            key: `pdir:${curPath}`,
+            id: '',
+            name: parts[i],
+            is_dir: true,
+            size: 0,
+            download_size: 0,
+            progress: 0,
+            phase: f.phase || 'pending',
+            children: [],
+            expanded: true,
+            loading: false,
+          };
+          dirMap.set(curPath, dirNode);
+          parent.children.push(dirNode);
+        }
+        dirNode.size += f.size || 0;
+        parent = dirNode;
+      }
+      parent.children.push({
+        key: `pf:${curPath}/${parts[parts.length - 1]}`,
+        id: f.id || '',
+        name: parts[parts.length - 1],
+        is_dir: false,
+        size: f.size || 0,
+        download_size: f.download_size || 0,
+        progress: f.progress || 0,
+        phase: f.phase || 'pending',
+        children: null,
+        expanded: false,
+        loading: false,
+      });
+    }
+    const sortNodes = (arr) => {
+      arr.sort((a, b) => (b.is_dir - a.is_dir) || a.name.localeCompare(b.name, 'zh-CN'));
+      arr.forEach((n) => { if (Array.isArray(n.children)) sortNodes(n.children); });
+    };
+    sortNodes(root.children);
+    return root.children;
+  }
+
+  function convertLiveFilesToNodes(files) {
+    const nodes = (files || []).map((f, idx) => ({
+      key: `live:${f.id || `${f.name}_${idx}`}`,
+      id: f.id || '',
+      name: f.name || '',
+      is_dir: !!f.is_dir,
+      size: f.size || 0,
+      download_size: f.download_size || 0,
+      progress: f.progress || 0,
+      phase: f.phase || 'pending',
+      children: null, // lazy loaded when expanded
+      expanded: false,
+      loading: false,
+    }));
+    nodes.sort((a, b) => (b.is_dir - a.is_dir) || a.name.localeCompare(b.name, 'zh-CN'));
+    return nodes;
+  }
+
+  function findTreeNode(nodes, key) {
+    for (const n of nodes) {
+      if (n.key === key) return n;
+      if (Array.isArray(n.children)) {
+        const hit = findTreeNode(n.children, key);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
   async function openTaskDetail(taskId) {
     const task = state.tasks.find((t) => t.id === taskId);
     if (!task) return;
     state.detail = {
       task,
-      stack: [{ id: '', name: task.name || '任务文件' }],
-      files: [],
+      nodes: [],
       source: '',
     };
-    $('detail-title').textContent = task.name || '任务详情';
+    $('detail-title').textContent = task.name || '文件浏览';
     $('detail-modal').classList.remove('hidden');
     $('btn-detail-copy-url').classList.toggle('hidden', !task.url);
     renderDetailMeta(task);
-    await loadDetailFiles('');
+    await loadDetailRoot();
   }
 
   function renderDetailMeta(t) {
@@ -751,73 +947,112 @@
     `;
   }
 
-  function renderDetailBreadcrumbs() {
-    const el = $('detail-breadcrumbs');
-    el.innerHTML = state.detail.stack.map((s, i) => {
-      const sep = i > 0 ? '<span>/</span>' : '';
-      if (i === state.detail.stack.length - 1) {
-        return `${sep}<strong>${escapeHTML(s.name)}</strong>`;
-      }
-      return `${sep}<button type="button" class="crumb-btn" data-crumb-idx="${i}">${escapeHTML(s.name)}</button>`;
-    }).join('');
-  }
-
-  async function loadDetailFiles(parentId) {
+  async function loadDetailRoot() {
     const listEl = $('detail-file-list');
-    renderDetailBreadcrumbs();
-    listEl.innerHTML = '<div class="empty-state">加载文件列表中...</div>';
+    listEl.innerHTML = '<div class="empty-state">加载文件树中…</div>';
     try {
       const t = state.detail.task;
-      const qs = parentId
-        ? `parent_id=${encodeURIComponent(parentId)}&space=${encodeURIComponent(t.space || '')}`
-        : `task_id=${encodeURIComponent(t.id)}`;
-      const data = await api(`/api/tasks/files?${qs}`);
+      const data = await api(`/api/tasks/files?task_id=${encodeURIComponent(t.id)}`);
       if (data.task) {
         state.detail.task = data.task;
         renderDetailMeta(data.task);
       }
-      state.detail.files = data.files || [];
       state.detail.source = data.source || '';
+      const rawFiles = data.files || [];
+      if (state.detail.source === 'preview' || rawFiles.some((f) => String(f.name || '').includes('/'))) {
+        state.detail.nodes = buildTreeFromPaths(rawFiles);
+      } else {
+        state.detail.nodes = convertLiveFilesToNodes(rawFiles);
+      }
       renderDetailFiles();
     } catch (err) {
       listEl.innerHTML = `<div class="empty-state">${escapeHTML(err.message)}</div>`;
     }
   }
 
-  function renderDetailFiles() {
-    const listEl = $('detail-file-list');
-    const files = state.detail.files;
-    if (!files.length) {
-      listEl.innerHTML = '<div class="empty-state">暂无子文件信息</div>';
+  async function toggleDetailFolder(key) {
+    const node = findTreeNode(state.detail.nodes, key);
+    if (!node || !node.is_dir) return;
+    if (node.expanded) {
+      node.expanded = false;
+      renderDetailFiles();
       return;
     }
-    const hint = state.detail.source === 'preview'
-      ? '<div class="hint" style="margin-bottom:6px">提示：任务尚未生成本地文件索引，以下为种子解析预览列表。</div>'
-      : '';
-    listEl.innerHTML = hint + files.map((f) => {
-      const prog = f.progress || 0;
-      const icon = f.is_dir ? '📁' : '📄';
-      const statusText = f.is_dir ? '点击进入文件夹 →' : `${phaseLabel(f.phase)} · ${prog}%`;
-      const sizeText = f.is_dir
-        ? (f.size > 0 ? formatBytes(f.size) : '')
-        : `${formatBytes(f.download_size)} / ${formatBytes(f.size)}`;
-      return `
-        <div class="detail-file-row ${f.is_dir ? 'is-dir' : ''}" ${f.is_dir && f.id ? `data-open-dir="${escapeHTML(f.id)}" data-dir-name="${escapeHTML(f.name)}"` : ''}>
-          <div class="detail-file-top">
-            <span class="detail-file-name">${icon} ${escapeHTML(f.name)}</span>
-            <span class="hint">${statusText}</span>
+    node.expanded = true;
+    if (Array.isArray(node.children)) {
+      renderDetailFiles();
+      return;
+    }
+    if (!node.id) {
+      node.children = [];
+      renderDetailFiles();
+      return;
+    }
+    node.loading = true;
+    renderDetailFiles();
+    try {
+      const t = state.detail.task;
+      const data = await api(`/api/tasks/files?parent_id=${encodeURIComponent(node.id)}&space=${encodeURIComponent(t.space || '')}`);
+      node.children = convertLiveFilesToNodes(data.files || []);
+    } catch (err) {
+      toast(err.message, 'err');
+      node.expanded = false;
+    } finally {
+      node.loading = false;
+      renderDetailFiles();
+    }
+  }
+
+  function renderTreeRows(nodes, depth) {
+    let html = '';
+    for (const n of nodes) {
+      const padLeft = 12 + depth * 18;
+      const chev = n.is_dir ? (n.loading ? '…' : (n.expanded ? '▾' : '▸')) : '';
+      const icon = fileIconFor(n.name, n.is_dir);
+      const sizeStr = n.size > 0 ? formatBytes(n.size) : (n.is_dir ? '--' : '0 B');
+      const prog = n.progress || 0;
+      const progCell = n.is_dir
+        ? `<div class="ft-prog-cell"><span class="ft-prog-text">${n.expanded ? '已展开' : '文件夹'}</span></div>`
+        : `<div class="ft-prog-cell" title="${formatBytes(n.download_size)} / ${formatBytes(n.size)}">
+             <div class="ft-mini-bar"><div class="ft-mini-fill ${escapeHTML(n.phase)}" style="width:${prog}%"></div></div>
+             <span class="ft-prog-text ${prog >= 100 ? 'done' : ''}">${prog >= 100 ? '100%' : `${prog}%`}</span>
+           </div>`;
+
+      html += `
+        <div class="ft-row ${n.is_dir ? 'is-dir' : ''}" ${n.is_dir ? `data-tree-key="${escapeHTML(n.key)}"` : ''}>
+          <div class="ft-name-cell" style="padding-left:${padLeft - 12}px">
+            <span class="ft-chevron">${chev}</span>
+            <span class="ft-icon">${icon}</span>
+            <span class="ft-name" title="${escapeHTML(n.name)}">${escapeHTML(n.name)}</span>
           </div>
-          ${!f.is_dir ? `
-            <div class="progress-track" style="margin-bottom:4px">
-              <div class="progress-fill ${escapeHTML(f.phase)}" style="width:${prog}%"></div>
-            </div>
-          ` : ''}
-          <div class="detail-file-meta">
-            <span>${sizeText}</span>
-            <span>${escapeHTML(f.real_path || '')}</span>
-          </div>
+          <div class="ft-size">${sizeStr}</div>
+          ${progCell}
         </div>`;
-    }).join('');
+
+      if (n.is_dir && n.expanded) {
+        if (n.loading) {
+          html += `<div class="ft-row"><div class="ft-name-cell" style="padding-left:${padLeft + 18 - 12}px"><span class="hint">加载中…</span></div><div></div><div></div></div>`;
+        } else if (Array.isArray(n.children) && n.children.length > 0) {
+          html += renderTreeRows(n.children, depth + 1);
+        } else {
+          html += `<div class="ft-row"><div class="ft-name-cell" style="padding-left:${padLeft + 18 - 12}px"><span class="hint">空文件夹</span></div><div></div><div></div></div>`;
+        }
+      }
+    }
+    return html;
+  }
+
+  function renderDetailFiles() {
+    const listEl = $('detail-file-list');
+    const nodes = state.detail.nodes;
+    if (!nodes.length) {
+      listEl.innerHTML = '<div class="empty-state">暂无文件信息</div>';
+      return;
+    }
+    const note = state.detail.source === 'preview'
+      ? '<div class="ft-note">任务尚未生成本地文件索引，以下为种子解析文件树预览</div>'
+      : '';
+    listEl.innerHTML = note + renderTreeRows(nodes, 0);
   }
 
   function normalizeParsedEntry(raw, key, source, rawUrl) {
@@ -1028,7 +1263,7 @@
       if (data.failed === 0 && data.succeeded > 0) {
         $('add-modal').classList.add('hidden');
         resetAddModalState();
-        toast(`已开始下载 ${data.succeeded} 个任务${hideAfter ? '（已加入隐藏任务）' : ''}`, 'ok');
+        toast(`已开始下载 ${data.succeeded} 个任务${hideAfter ? '（已静默归档）' : ''}`, 'ok');
         await loadTasks();
         return;
       }
@@ -1102,9 +1337,19 @@
 
   $('btn-more-menu').addEventListener('click', (e) => {
     e.stopPropagation();
+    $('batch-more-menu').classList.add('hidden');
     $('more-menu').classList.toggle('hidden');
   });
-  document.addEventListener('click', () => $('more-menu').classList.add('hidden'));
+  $('btn-batch-more').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if ($('btn-batch-more').disabled) return;
+    $('more-menu').classList.add('hidden');
+    $('batch-more-menu').classList.toggle('hidden');
+  });
+  document.addEventListener('click', () => {
+    $('more-menu').classList.add('hidden');
+    $('batch-more-menu').classList.add('hidden');
+  });
 
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => switchScope(btn.dataset.nav));
@@ -1120,7 +1365,7 @@
   $('btn-prune-hidden').addEventListener('click', async () => {
     try {
       const res = await api('/api/hidden/prune', { method: 'POST' });
-      toast(`已清理 ${res.removed} 条失效隐藏记录`, 'ok');
+      toast(`已清理 ${res.removed} 条失效归档记录`, 'ok');
       await loadTasks();
     } catch (err) {
       toast(err.message, 'err');
@@ -1291,27 +1536,21 @@
     }
   });
 
-  // Detail modal interactions
+  // Detail tree modal interactions
   $('detail-file-list').addEventListener('click', (e) => {
-    const dirRow = e.target.closest('[data-open-dir]');
+    const dirRow = e.target.closest('[data-tree-key]');
     if (!dirRow) return;
-    const id = dirRow.dataset.openDir;
-    const name = dirRow.dataset.dirName || '子目录';
-    state.detail.stack.push({ id, name });
-    loadDetailFiles(id);
-  });
-
-  $('detail-breadcrumbs').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-crumb-idx]');
-    if (!btn) return;
-    const idx = Number(btn.dataset.crumbIdx);
-    state.detail.stack = state.detail.stack.slice(0, idx + 1);
-    loadDetailFiles(state.detail.stack[idx].id);
+    toggleDetailFolder(dirRow.dataset.treeKey);
   });
 
   $('btn-detail-refresh').addEventListener('click', () => {
-    const cur = state.detail.stack[state.detail.stack.length - 1];
-    loadDetailFiles(cur ? cur.id : '');
+    loadDetailRoot();
+  });
+
+  $('btn-add-advanced').addEventListener('click', () => {
+    const box = $('add-advanced-box');
+    const open = box.classList.toggle('hidden') === false;
+    $('btn-add-advanced').textContent = open ? '高级选项 ▲' : '高级选项 ▾';
   });
 
   $('btn-detail-copy-url').addEventListener('click', async () => {
@@ -1383,6 +1622,18 @@
       }
       return;
     }
+    const dirTog = e.target.closest('[data-sub-dir]');
+    if (dirTog) {
+      const it = findEntryByKey(dirTog.dataset.key);
+      if (it) {
+        if (!it._collapsedDirs) it._collapsedDirs = new Set();
+        const dp = dirTog.dataset.subDir;
+        if (it._collapsedDirs.has(dp)) it._collapsedDirs.delete(dp);
+        else it._collapsedDirs.add(dp);
+        renderParsedPreview();
+      }
+      return;
+    }
     const bulkBtn = e.target.closest('[data-sub-bulk]');
     if (bulkBtn) {
       const it = findEntryByKey(bulkBtn.dataset.key);
@@ -1398,6 +1649,18 @@
   });
 
   $('parsed-list').addEventListener('change', (e) => {
+    if (e.target.classList.contains('subfold-check')) {
+      const it = findEntryByKey(e.target.dataset.key);
+      const prefix = e.target.dataset.dirPath + '/';
+      if (it && Array.isArray(it.sub_files)) {
+        for (const sf of it.sub_files) {
+          const p = (sf.path || sf.name || '').replace(/^\/+/, '');
+          if (p.startsWith(prefix)) sf.selected = e.target.checked;
+        }
+        renderParsedPreview();
+      }
+      return;
+    }
     if (!e.target.classList.contains('subfile-check')) return;
     const it = findEntryByKey(e.target.dataset.key);
     const sf = it?.sub_files?.[Number(e.target.dataset.sidx)];
