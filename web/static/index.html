@@ -156,49 +156,38 @@
     <button id="float-range-bottom" type="button" class="float-range float-range-bottom hidden"></button>
   </div>
 
-  <!-- 批量新增弹窗 -->
+  <!-- 新建下载任务弹窗 -->
   <div id="add-modal" class="modal-backdrop hidden">
-    <div class="modal modal-lg">
+    <div class="modal modal-lg" id="add-modal-card">
       <div class="modal-header">
-        <h2>批量新增下载任务</h2>
+        <h2>新建下载任务</h2>
         <button class="modal-close" data-close="add-modal">&times;</button>
       </div>
       <div class="modal-body">
-        <div class="modal-tabs">
-          <button class="modal-tab active" data-addtab="links">批量链接</button>
-          <button class="modal-tab" data-addtab="torrent">批量 .torrent 种子</button>
-        </div>
-
-        <!-- 链接模式 -->
-        <div id="add-tab-links">
-          <textarea id="links-textarea" rows="6" placeholder="每行粘贴一条下载链接，支持 magnet:? / thunder:// / http(s):// / ed2k:// / ftp://&#10;提交时自动去重与去空行"></textarea>
-          <div class="inline-actions">
-            <button id="btn-parse-links" class="btn btn-secondary btn-sm">解析预览</button>
-            <span class="hint">多文件种子/磁力会自动展开文件列表，勾选后再开始下载</span>
+        <!-- 统一输入区：支持多行链接自动解析 + 随时添加/拖拽 .torrent 种子 -->
+        <div class="add-input-box" id="add-dropzone">
+          <textarea id="links-textarea" rows="3" placeholder="粘贴一条或多条链接（每行一条，支持 magnet / thunder / http / ed2k / ftp），粘贴后自动解析…"></textarea>
+          <div class="add-input-bar">
+            <div class="add-input-bar-left">
+              <input id="torrent-input" type="file" accept=".torrent" multiple hidden>
+              <button id="btn-pick-torrent" type="button" class="btn btn-secondary btn-sm">+ 添加 .torrent 种子</button>
+              <span class="hint hide-sm">或直接将 .torrent 文件拖入此窗口</span>
+            </div>
+            <div class="add-input-bar-right">
+              <span id="parse-status-text" class="hint"></span>
+              <button id="btn-clear-all-add" type="button" class="btn btn-link btn-sm hidden">清空</button>
+            </div>
           </div>
         </div>
 
-        <!-- 种子模式 -->
-        <div id="add-tab-torrent" class="hidden">
-          <div id="torrent-dropzone" class="dropzone">
-            <input id="torrent-input" type="file" accept=".torrent" multiple hidden>
-            <p><strong>点击选择</strong>或将多个 <code>.torrent</code> 种子文件拖拽到此处</p>
-            <span class="hint">将自动上传至群晖迅雷解析磁力与文件信息</span>
-          </div>
-        </div>
-
-        <!-- 解析预览列表 -->
-        <div id="parsed-preview" class="parsed-preview hidden">
-          <div class="preview-header">
-            <span>解析结果 (<strong id="parsed-count">0</strong>)</span>
-            <button id="btn-clear-parsed" class="btn btn-link btn-sm">清空列表</button>
-          </div>
+        <!-- 自动解析出的任务内容块列表（每个链接/种子独立一块，可分别勾选文件） -->
+        <div id="parsed-preview" class="parsed-blocks hidden">
           <div id="parsed-list" class="parsed-list"></div>
         </div>
 
         <!-- 保存目录与选项 -->
         <div class="form-grid">
-          <div class="field">
+          <div class="field" style="margin-bottom:0">
             <label>保存目录</label>
             <div class="folder-picker">
               <select id="folder-select"></select>
@@ -206,20 +195,17 @@
             </div>
             <div id="subfolder-bar" class="subfolder-bar hidden"></div>
           </div>
-          <div class="field field-align-end">
+          <div class="field" style="margin-bottom:0">
             <label class="checkbox-row">
               <input id="hide-after-create" type="checkbox">
               <span>创建后直接加入「隐藏任务」</span>
             </label>
           </div>
         </div>
-
-        <!-- 提交结果明细 -->
-        <div id="create-result" class="create-result hidden"></div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-ghost" data-close="add-modal">关闭</button>
-        <button id="btn-submit-create" class="btn btn-primary">批量创建任务</button>
+        <button class="btn btn-ghost" data-close="add-modal">取消</button>
+        <button id="btn-submit-create" class="btn btn-primary" disabled>开始下载</button>
       </div>
     </div>
   </div>

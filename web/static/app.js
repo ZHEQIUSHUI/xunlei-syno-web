@@ -8,7 +8,9 @@
     tasks: [],
     selected: new Set(),
     anchorId: null,
-    parsedItems: [],
+    linkCache: new Map(), // rawUrl -> entry
+    torrentEntries: [],
+    parseDebounce: null,
     detail: { task: null, stack: [], files: [], source: '' },
     folders: [],
     preferences: { default_folder_id: '', default_folder_path: '', refresh_seconds: 5 },
@@ -477,18 +479,45 @@
     }
   }
 
-  // Batch Add Modal logic
-  async function openAddModal() {
-    state.parsedItems = [];
+  // New Task Modal (single unified flow: auto-parse on input/paste + drag/pick .torrent + per-task file tree)
+  function resetAddModalState() {
+    clearTimeout(state.parseDebounce);
+    state.linkCache.clear();
+    state.torrentEntries = [];
     $('links-textarea').value = '';
     $('parsed-preview').classList.add('hidden');
     $('parsed-list').innerHTML = '';
-    $('create-result').classList.add('hidden');
+    $('parse-status-text').textContent = '';
+    $('btn-clear-all-add').classList.add('hidden');
     $('hide-after-create').checked = false;
     $('subfolder-bar').classList.add('hidden');
+    updateSubmitCreateButton();
+  }
+
+  async function openAddModal() {
+    resetAddModalState();
     $('add-modal').classList.remove('hidden');
-    updateSubmitCreateLabel();
+    $('links-textarea').focus();
     await loadFolders();
+  }
+
+  function getTextareaLinks() {
+    const seen = new Set();
+    const out = [];
+    for (const raw of $('links-textarea').value.split('\n')) {
+      const u = raw.trim();
+      if (!u || seen.has(u)) continue;
+      seen.add(u);
+      out.push(u);
+    }
+    return out;
+  }
+
+  function getActiveAddEntries() {
+    const linkEntries = getTextareaLinks()
+      .map((u) => state.linkCache.get(u))
+      .filter(Boolean);
+    return [...linkEntries, ...state.torrentEntries];
   }
 
   async function loadFolders() {
@@ -552,72 +581,117 @@
     };
   }
 
-  function updateSubmitCreateLabel() {
+  function updateSubmitCreateButton() {
     const btn = $('btn-submit-create');
-    if (!btn || btn.disabled) return;
-    const validCount = state.parsedItems.filter((it) => !it.error && it.url).length;
-    if (validCount > 0) {
-      btn.textContent = `确认开始下载 (${validCount})`;
+    if (!btn) return;
+    const entries = getActiveAddEntries();
+    const loadingCount = entries.filter((e) => e.status === 'loading').length;
+    const readyEntries = entries.filter((e) => e.status === 'ready');
+
+    const hasAnything = entries.length > 0 || $('links-textarea').value.trim().length > 0;
+    $('btn-clear-all-add').classList.toggle('hidden', !hasAnything);
+    if (loadingCount > 0) {
+      $('parse-status-text').textContent = `正在解析 ${loadingCount} 条…`;
+    } else if (entries.length > 0) {
+      $('parse-status-text').textContent = `共 ${entries.length} 个任务`;
     } else {
-      btn.textContent = '解析并创建任务';
+      $('parse-status-text').textContent = '';
     }
+
+    if (loadingCount > 0) {
+      btn.disabled = true;
+      btn.textContent = '解析中…';
+      return;
+    }
+    if (readyEntries.length === 0) {
+      btn.disabled = true;
+      btn.textContent = '开始下载';
+      return;
+    }
+    const totalSize = readyEntries.reduce((acc, e) => acc + itemSelectionSummary(e).selectedSize, 0);
+    btn.disabled = false;
+    btn.textContent = totalSize > 0
+      ? `开始下载（${readyEntries.length} 个任务 · ${formatBytes(totalSize)}）`
+      : `开始下载（${readyEntries.length} 个任务）`;
   }
 
-  function appendParsedItems(newItems) {
-    const incoming = Array.isArray(newItems) ? newItems : [];
-    const existingUrls = new Set(state.parsedItems.map((it) => it.url).filter(Boolean));
-    for (const raw of incoming) {
-      if (raw.url && existingUrls.has(raw.url)) continue;
-      const item = { ...raw };
-      if (Array.isArray(item.sub_files) && item.sub_files.length > 1) {
-        item._expanded = true;
-      }
-      state.parsedItems.push(item);
-      if (item.url) existingUrls.add(item.url);
-    }
-    renderParsedPreview();
-    updateSubmitCreateLabel();
+  function formatSubfilePathHTML(rawPath, fallbackName) {
+    const p = rawPath || fallbackName || '';
+    const idx = p.lastIndexOf('/');
+    if (idx === -1) return escapeHTML(p);
+    return `<span class="subfile-dir">${escapeHTML(p.slice(0, idx + 1))}</span>${escapeHTML(p.slice(idx + 1))}`;
   }
 
   function renderParsedPreview() {
     const wrap = $('parsed-preview');
     const list = $('parsed-list');
-    $('parsed-count').textContent = state.parsedItems.length;
-    if (!state.parsedItems.length) {
+    const entries = getActiveAddEntries();
+    if (!entries.length) {
       wrap.classList.add('hidden');
-      updateSubmitCreateLabel();
+      list.innerHTML = '';
+      updateSubmitCreateButton();
       return;
     }
     wrap.classList.remove('hidden');
-    list.innerHTML = state.parsedItems.map((it, idx) => {
-      if (it.error) {
-        return `<div class="parsed-card err"><div class="parsed-item">
-          <span class="parsed-item-name">${escapeHTML(it.name || it.url)} — ${escapeHTML(it.error)}</span>
-          <button type="button" class="btn btn-link btn-sm" data-rm-parsed="${idx}">移除</button>
-        </div></div>`;
+
+    list.innerHTML = entries.map((it) => {
+      const keyAttr = escapeHTML(it._key);
+      const tagClass = it._source === 'torrent' ? 'parsed-tag torrent' : (it.status === 'error' ? 'parsed-tag err' : 'parsed-tag');
+      const tagText = it.status === 'error' ? '失败' : (it._source === 'torrent' ? '种子' : '链接');
+
+      if (it.status === 'loading') {
+        return `<div class="parsed-card loading">
+          <div class="parsed-item">
+            <div class="parsed-item-left">
+              <span class="${tagClass}">${tagText}</span>
+              <span class="parsed-item-name" title="${escapeHTML(it._rawUrl || it.name)}">${escapeHTML(it.name || it._rawUrl)}</span>
+            </div>
+            <div class="parsed-item-actions">
+              <span class="hint">解析中…</span>
+              <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
+            </div>
+          </div>
+        </div>`;
       }
+
+      if (it.status === 'error') {
+        return `<div class="parsed-card err">
+          <div class="parsed-item">
+            <div class="parsed-item-left">
+              <span class="${tagClass}">失败</span>
+              <span class="parsed-item-name" title="${escapeHTML(it._rawUrl || it.name)}">${escapeHTML(it.name || it._rawUrl || it.url)}</span>
+            </div>
+            <div class="parsed-item-actions">
+              ${it._source === 'link' ? `<button type="button" class="btn btn-ghost btn-sm" data-retry-key="${keyAttr}">重试</button>` : ''}
+              <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
+            </div>
+          </div>
+          <div class="parsed-item-summary err-msg">${escapeHTML(it.error || '解析失败')}</div>
+        </div>`;
+      }
+
       const hasSub = Array.isArray(it.sub_files) && it.sub_files.length > 1;
       const sum = itemSelectionSummary(it);
-      const metaText = hasSub
-        ? `已选 ${sum.selectedCount}/${sum.totalCount} 个文件 · ${formatBytes(sum.selectedSize)}`
-        : formatBytes(it.file_size);
+      const summaryLeft = hasSub
+        ? `已选 ${sum.selectedCount} / ${sum.totalCount} 个文件 · ${formatBytes(sum.selectedSize)}`
+        : `单文件 · ${formatBytes(it.file_size)}`;
 
       let subHTML = '';
       if (hasSub && it._expanded) {
         subHTML = `<div class="subfiles-panel">
           <div class="subfiles-toolbar">
-            <span class="hint">勾选要下载的文件（仅影响本任务）</span>
+            <span class="hint">勾选本任务需要下载的文件</span>
             <div class="subfiles-toolbar-btns">
-              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="all" data-idx="${idx}">全选</button>
-              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="invert" data-idx="${idx}">反选</button>
-              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="video" data-idx="${idx}">仅视频</button>
+              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="all" data-key="${keyAttr}">全选</button>
+              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="invert" data-key="${keyAttr}">反选</button>
+              <button type="button" class="btn btn-link btn-sm" data-sub-bulk="video" data-key="${keyAttr}">仅视频</button>
             </div>
           </div>
           <div class="subfiles-list">
             ${it.sub_files.map((sf, sidx) => `
               <label class="subfile-row">
-                <input type="checkbox" class="subfile-check" data-idx="${idx}" data-sidx="${sidx}" ${sf.selected !== false ? 'checked' : ''}>
-                <span class="subfile-path" title="${escapeHTML(sf.path || sf.name)}">${escapeHTML(sf.path || sf.name)}</span>
+                <input type="checkbox" class="subfile-check" data-key="${keyAttr}" data-sidx="${sidx}" ${sf.selected !== false ? 'checked' : ''}>
+                <span class="subfile-path" title="${escapeHTML(sf.path || sf.name)}">${formatSubfilePathHTML(sf.path, sf.name)}</span>
                 <span class="subfile-size">${formatBytes(sf.file_size)}</span>
               </label>
             `).join('')}
@@ -627,14 +701,23 @@
 
       return `<div class="parsed-card">
         <div class="parsed-item">
-          <span class="parsed-item-name" title="${escapeHTML(it.url)}">${escapeHTML(it.name || it.file_name)}</span>
-          <span class="hint">${metaText}</span>
-          ${hasSub ? `<button type="button" class="btn btn-ghost btn-sm" data-toggle-sub="${idx}">${it._expanded ? '收起 ▲' : '选文件 ▾'}</button>` : ''}
-          <button type="button" class="btn btn-link btn-sm" data-rm-parsed="${idx}">移除</button>
+          <div class="parsed-item-left">
+            <span class="${tagClass}">${tagText}</span>
+            <span class="parsed-item-name" title="${escapeHTML(it.name || it.file_name)}">${escapeHTML(it.name || it.file_name)}</span>
+          </div>
+          <div class="parsed-item-actions">
+            ${hasSub ? `<button type="button" class="btn btn-ghost btn-sm" data-toggle-sub="${keyAttr}">${it._expanded ? '收起 ▲' : '选文件 ▾'}</button>` : ''}
+            <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
+          </div>
+        </div>
+        <div class="parsed-item-summary">
+          <span>${summaryLeft}</span>
         </div>
         ${subHTML}
       </div>`;
     }).join('');
+
+    updateSubmitCreateButton();
   }
 
   // Task File Detail Modal
@@ -737,49 +820,136 @@
     }).join('');
   }
 
-  async function parseLinks() {
-    const lines = $('links-textarea').value.split('\n').map((s) => s.trim()).filter(Boolean);
-    if (!lines.length) {
-      toast('请先粘贴下载链接', 'err');
-      return false;
+  function normalizeParsedEntry(raw, key, source, rawUrl) {
+    const subFiles = Array.isArray(raw.sub_files)
+      ? raw.sub_files.slice().sort((a, b) => (a.path || a.name || '').localeCompare(b.path || b.name || '', 'zh-CN'))
+      : [];
+    return {
+      ...raw,
+      _key: key,
+      _source: source,
+      _rawUrl: rawUrl || raw.url || '',
+      sub_files: subFiles,
+      status: raw.error ? 'error' : 'ready',
+      _expanded: subFiles.length > 1,
+    };
+  }
+
+  async function syncLinksFromTextarea() {
+    const links = getTextareaLinks();
+    const activeSet = new Set(links);
+
+    // Drop any cached entries no longer present in the textarea so replacing a link immediately replaces the card
+    for (const k of [...state.linkCache.keys()]) {
+      if (!activeSet.has(k)) state.linkCache.delete(k);
     }
-    const btn = $('btn-parse-links');
-    btn.disabled = true;
-    btn.textContent = '解析中...';
+
+    const toFetch = [];
+    for (const u of links) {
+      if (!state.linkCache.has(u)) {
+        const key = `link:${u}`;
+        state.linkCache.set(u, { _key: key, _source: 'link', _rawUrl: u, url: u, status: 'loading' });
+        toFetch.push(u);
+      }
+    }
+
+    renderParsedPreview();
+    if (!toFetch.length) return;
+
     try {
       const data = await api('/api/tasks/parse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ urls: lines }),
+        body: JSON.stringify({ urls: toFetch }),
       });
-      appendParsedItems(data.items || []);
-      return true;
-    } catch (err) {
-      toast(err.message, 'err');
-      return false;
-    } finally {
-      btn.disabled = false;
-      btn.textContent = '解析预览';
-    }
-  }
-
-  async function uploadTorrents(fileList) {
-    if (!fileList || !fileList.length) return;
-    const fd = new FormData();
-    for (const f of fileList) fd.append('files', f);
-    toast(`正在解析 ${fileList.length} 个种子文件...`);
-    try {
-      const data = await api('/api/tasks/parse-torrent', { method: 'POST', body: fd });
-      appendParsedItems(data.items || []);
-      const multiCount = (data.items || []).filter((it) => Array.isArray(it.sub_files) && it.sub_files.length > 1).length;
-      if (multiCount > 0) {
-        toast('种子解析完成，请勾选要下载的文件后再点「确认开始下载」', 'ok');
-      } else {
-        toast('种子解析完成，请点击「确认开始下载」', 'ok');
+      const items = data.items || [];
+      for (let i = 0; i < toFetch.length; i++) {
+        const rawUrl = toFetch[i];
+        if (!state.linkCache.has(rawUrl)) continue; // user already removed/replaced this link while parsing
+        const parsed = items[i] || { url: rawUrl, error: '解析失败' };
+        state.linkCache.set(rawUrl, normalizeParsedEntry(parsed, `link:${rawUrl}`, 'link', rawUrl));
       }
     } catch (err) {
-      toast(err.message, 'err');
+      for (const rawUrl of toFetch) {
+        if (!state.linkCache.has(rawUrl)) continue;
+        state.linkCache.set(rawUrl, {
+          _key: `link:${rawUrl}`,
+          _source: 'link',
+          _rawUrl: rawUrl,
+          url: rawUrl,
+          status: 'error',
+          error: err.message,
+        });
+      }
     }
+    renderParsedPreview();
+  }
+
+  function scheduleLinkSync(delayMs = 450) {
+    clearTimeout(state.parseDebounce);
+    state.parseDebounce = setTimeout(syncLinksFromTextarea, delayMs);
+  }
+
+  let torrentSeq = 0;
+  async function uploadTorrents(fileList) {
+    if (!fileList || !fileList.length) return;
+    const files = [...fileList];
+    const placeholders = files.map((f) => {
+      torrentSeq += 1;
+      const entry = {
+        _key: `torrent:${torrentSeq}`,
+        _source: 'torrent',
+        _rawUrl: '',
+        name: f.name,
+        status: 'loading',
+      };
+      state.torrentEntries.push(entry);
+      return entry;
+    });
+    renderParsedPreview();
+
+    const fd = new FormData();
+    for (const f of files) fd.append('files', f);
+    try {
+      const data = await api('/api/tasks/parse-torrent', { method: 'POST', body: fd });
+      const items = data.items || [];
+      for (let i = 0; i < placeholders.length; i++) {
+        const ph = placeholders[i];
+        const pos = state.torrentEntries.findIndex((e) => e._key === ph._key);
+        if (pos === -1) continue; // user already removed it
+        const parsed = items[i] || { name: ph.name, error: '种子解析失败' };
+        state.torrentEntries[pos] = normalizeParsedEntry(parsed, ph._key, 'torrent', parsed.url || '');
+      }
+    } catch (err) {
+      for (const ph of placeholders) {
+        const pos = state.torrentEntries.findIndex((e) => e._key === ph._key);
+        if (pos !== -1) {
+          state.torrentEntries[pos] = { ...ph, status: 'error', error: err.message };
+        }
+      }
+    }
+    renderParsedPreview();
+  }
+
+  function findEntryByKey(key) {
+    for (const e of state.linkCache.values()) {
+      if (e._key === key) return e;
+    }
+    return state.torrentEntries.find((e) => e._key === key) || null;
+  }
+
+  function removeEntryByKey(key) {
+    for (const [rawUrl, e] of state.linkCache.entries()) {
+      if (e._key === key) {
+        state.linkCache.delete(rawUrl);
+        const remaining = getTextareaLinks().filter((u) => u !== rawUrl);
+        $('links-textarea').value = remaining.join('\n');
+        renderParsedPreview();
+        return;
+      }
+    }
+    state.torrentEntries = state.torrentEntries.filter((e) => e._key !== key);
+    renderParsedPreview();
   }
 
   async function submitBatchCreate() {
@@ -789,38 +959,19 @@
     const folderPath = opt?.dataset?.path || '';
     const hideAfter = $('hide-after-create').checked;
 
-    const rawLines = $('links-textarea').value.split('\n').map((s) => s.trim()).filter(Boolean);
-
-    // 如果用户直接贴了链接点提交，先自动解析；遇到多文件种子/磁力则停下来让用户选文件
-    if (state.parsedItems.filter((it) => !it.error && it.url).length === 0 && rawLines.length > 0) {
-      const btn = $('btn-submit-create');
-      btn.disabled = true;
-      btn.textContent = '正在解析链接...';
-      const ok = await parseLinks();
-      btn.disabled = false;
-      updateSubmitCreateLabel();
-      if (!ok) return;
-
-      const parsedValid = state.parsedItems.filter((it) => !it.error && it.url);
-      const hasMulti = parsedValid.some((it) => Array.isArray(it.sub_files) && it.sub_files.length > 1);
-      const hasErr = state.parsedItems.some((it) => it.error);
-      if (hasMulti || hasErr) {
-        $('parsed-preview').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        if (hasMulti) {
-          toast('已解析多文件种子，请勾选需要下载的文件后再点「确认开始下载」', 'ok');
-        }
-        return;
-      }
-      // 全部为单文件直链且无错误，继续直接创建
-    }
-
-    const validParsed = state.parsedItems.filter((it) => !it.error && it.url);
-    if (validParsed.length === 0) {
-      toast('请先粘贴链接或上传 .torrent 种子', 'err');
+    const entries = getActiveAddEntries();
+    if (entries.some((e) => e.status === 'loading')) {
+      toast('还有链接正在解析，请稍候…');
       return;
     }
 
-    for (const it of validParsed) {
+    const readyEntries = entries.filter((e) => e.status === 'ready' && e.url);
+    if (readyEntries.length === 0) {
+      toast('请先粘贴链接或添加 .torrent 种子', 'err');
+      return;
+    }
+
+    for (const it of readyEntries) {
       if (Array.isArray(it.sub_files) && it.sub_files.length > 0) {
         const selCount = it.sub_files.filter((sf) => sf.selected !== false).length;
         if (selCount === 0) {
@@ -834,7 +985,7 @@
       parent_folder_id: folderId,
       parent_folder_path: folderPath,
       hide_after_create: hideAfter,
-      items: validParsed.map((it) => {
+      items: readyEntries.map((it) => {
         const sum = itemSelectionSummary(it);
         let subFileIndex = '';
         if (Array.isArray(it.sub_files) && it.sub_files.length > 0) {
@@ -861,33 +1012,46 @@
 
     const btn = $('btn-submit-create');
     btn.disabled = true;
-    btn.textContent = '提交中...';
+    btn.textContent = '正在创建任务…';
     try {
       const data = await api('/api/tasks/batch-create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const box = $('create-result');
-      box.classList.remove('hidden');
-      box.innerHTML = `<div><strong>提交完成：成功 ${data.succeeded} 条，失败 ${data.failed} 条</strong></div>` +
-        (data.results || []).map((r) =>
-          `<div style="margin-top:4px;color:${r.ok ? '#86efac' : '#fca5a5'}">${r.ok ? '✓' : '✗'} ${escapeHTML(r.name || r.url)}${r.error ? ' — ' + escapeHTML(r.error) : ''}</div>`
-        ).join('');
+      const results = data.results || [];
+      const failedByIdx = new Map();
+      results.forEach((r, idx) => {
+        if (!r.ok) failedByIdx.set(idx, r.error || '创建失败');
+      });
 
-      if (data.succeeded > 0) {
-        toast(`成功创建 ${data.succeeded} 个任务${hideAfter ? '（已加入隐藏列表）' : ''}`, 'ok');
-        const failedUrls = (data.results || []).filter((r) => !r.ok).map((r) => r.url);
-        $('links-textarea').value = failedUrls.join('\n');
-        state.parsedItems = state.parsedItems.filter((it) => failedUrls.includes(it.url));
-        renderParsedPreview();
+      if (data.failed === 0 && data.succeeded > 0) {
+        $('add-modal').classList.add('hidden');
+        resetAddModalState();
+        toast(`已开始下载 ${data.succeeded} 个任务${hideAfter ? '（已加入隐藏任务）' : ''}`, 'ok');
         await loadTasks();
+        return;
+      }
+
+      // 部分失败：移除成功项，仅保留失败项并在卡片内显示具体报错
+      readyEntries.forEach((entry, idx) => {
+        if (!failedByIdx.has(idx)) {
+          removeEntryByKey(entry._key);
+        } else {
+          entry.status = 'error';
+          entry.error = failedByIdx.get(idx);
+        }
+      });
+      renderParsedPreview();
+      if (data.succeeded > 0) {
+        toast(`成功 ${data.succeeded} 个，失败 ${data.failed} 个（失败项已保留在列表中）`, 'err');
+        await loadTasks();
+      } else {
+        toast(`创建失败（共 ${data.failed} 个），请查看下方错误原因`, 'err');
       }
     } catch (err) {
       toast(err.message, 'err');
-    } finally {
-      btn.disabled = false;
-      updateSubmitCreateLabel();
+      updateSubmitCreateButton();
     }
   }
 
@@ -1185,31 +1349,34 @@
     });
   });
 
-  // Add modal tabs & torrent dropzone
-  document.querySelectorAll('[data-addtab]').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const target = tab.dataset.addtab;
-      document.querySelectorAll('[data-addtab]').forEach((b) => b.classList.toggle('active', b === tab));
-      $('add-tab-links').classList.toggle('hidden', target !== 'links');
-      $('add-tab-torrent').classList.toggle('hidden', target !== 'torrent');
-    });
+  // Unified Add Modal listeners: auto-parse on input/paste + drag-drop .torrent anywhere on modal
+  const linksTextarea = $('links-textarea');
+  linksTextarea.addEventListener('input', () => scheduleLinkSync(450));
+  linksTextarea.addEventListener('paste', () => scheduleLinkSync(30));
+
+  $('btn-clear-all-add').addEventListener('click', () => {
+    resetAddModalState();
+    linksTextarea.focus();
   });
 
-  $('btn-parse-links').addEventListener('click', parseLinks);
-  $('btn-clear-parsed').addEventListener('click', () => {
-    state.parsedItems = [];
-    renderParsedPreview();
-  });
   $('parsed-list').addEventListener('click', (e) => {
-    const rmBtn = e.target.closest('[data-rm-parsed]');
+    const rmBtn = e.target.closest('[data-rm-key]');
     if (rmBtn) {
-      state.parsedItems.splice(Number(rmBtn.dataset.rmParsed), 1);
-      renderParsedPreview();
+      removeEntryByKey(rmBtn.dataset.rmKey);
+      return;
+    }
+    const retryBtn = e.target.closest('[data-retry-key]');
+    if (retryBtn) {
+      const entry = findEntryByKey(retryBtn.dataset.retryKey);
+      if (entry && entry._source === 'link') {
+        state.linkCache.delete(entry._rawUrl);
+        syncLinksFromTextarea();
+      }
       return;
     }
     const togBtn = e.target.closest('[data-toggle-sub]');
     if (togBtn) {
-      const it = state.parsedItems[Number(togBtn.dataset.toggleSub)];
+      const it = findEntryByKey(togBtn.dataset.toggleSub);
       if (it) {
         it._expanded = !it._expanded;
         renderParsedPreview();
@@ -1218,7 +1385,7 @@
     }
     const bulkBtn = e.target.closest('[data-sub-bulk]');
     if (bulkBtn) {
-      const it = state.parsedItems[Number(bulkBtn.dataset.idx)];
+      const it = findEntryByKey(bulkBtn.dataset.key);
       if (!it || !Array.isArray(it.sub_files)) return;
       const mode = bulkBtn.dataset.subBulk;
       for (const sf of it.sub_files) {
@@ -1232,7 +1399,7 @@
 
   $('parsed-list').addEventListener('change', (e) => {
     if (!e.target.classList.contains('subfile-check')) return;
-    const it = state.parsedItems[Number(e.target.dataset.idx)];
+    const it = findEntryByKey(e.target.dataset.key);
     const sf = it?.sub_files?.[Number(e.target.dataset.sidx)];
     if (sf) {
       sf.selected = e.target.checked;
@@ -1240,19 +1407,30 @@
     }
   });
 
-  const dz = $('torrent-dropzone');
   const ti = $('torrent-input');
-  dz.addEventListener('click', () => ti.click());
-  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
-  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-  dz.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dz.classList.remove('dragover');
-    uploadTorrents(e.dataTransfer.files);
-  });
+  $('btn-pick-torrent').addEventListener('click', () => ti.click());
   ti.addEventListener('change', (e) => {
     uploadTorrents(e.target.files);
     ti.value = '';
+  });
+
+  const addModalCard = $('add-modal-card');
+  const addDropBox = $('add-dropzone');
+  addModalCard.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    addDropBox.classList.add('dragover');
+  });
+  addModalCard.addEventListener('dragleave', (e) => {
+    if (!addModalCard.contains(e.relatedTarget)) {
+      addDropBox.classList.remove('dragover');
+    }
+  });
+  addModalCard.addEventListener('drop', (e) => {
+    e.preventDefault();
+    addDropBox.classList.remove('dragover');
+    if (e.dataTransfer?.files?.length) {
+      uploadTorrents(e.dataTransfer.files);
+    }
   });
 
   $('btn-browse-sub').addEventListener('click', browseSubfolders);
