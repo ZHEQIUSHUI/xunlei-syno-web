@@ -546,7 +546,7 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
   overflow: hidden;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
 }
-.modal-lg { max-width: 720px; }
+.modal-lg { max-width: 820px; }
 .modal-sm { max-width: 440px; }
 .modal-header {
   display: flex;
@@ -609,22 +609,65 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
 
 .parsed-blocks {
   margin-top: 12px;
+  margin-bottom: 12px;
 }
 .parsed-list {
-  max-height: 44vh;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 .parsed-card {
+  flex-shrink: 0;
   border-radius: 10px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   overflow: hidden;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.parsed-card.is-expanded {
+  border-color: rgba(59, 130, 246, 0.72);
+  box-shadow: inset 3px 0 0 var(--primary), 0 4px 16px rgba(2, 6, 23, 0.32);
 }
 .parsed-card.err { border-color: rgba(239, 68, 68, 0.5); }
 .parsed-card.loading { border-style: dashed; opacity: 0.85; }
+.parsed-card-head {
+  transition: background 0.15s;
+}
+.parsed-card-head.is-expandable {
+  cursor: pointer;
+}
+.parsed-card-head.is-expandable:hover {
+  background: rgba(36, 50, 73, 0.5);
+}
+.parsed-card.is-expanded .parsed-card-head {
+  background: rgba(59, 130, 246, 0.1);
+}
+.parsed-idx {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-muted);
+}
+.parsed-card.is-expanded .parsed-idx {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+}
+.btn-toggle-active {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.45);
+}
+.btn-toggle-active:hover {
+  background: rgba(59, 130, 246, 0.3);
+}
+.parsed-partial {
+  color: #60a5fa;
+  font-weight: 600;
+}
 .parsed-item {
   display: flex;
   align-items: center;
@@ -696,7 +739,7 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regu
 }
 .subfiles-toolbar-btns { display: flex; gap: 4px; flex-wrap: wrap; }
 .subfiles-list {
-  max-height: 220px;
+  max-height: 280px;
   overflow-y: auto;
 }
 .st-row {

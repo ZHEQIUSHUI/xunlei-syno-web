@@ -10,6 +10,8 @@
     anchorId: null,
     linkCache: new Map(), // rawUrl -> entry
     torrentEntries: [],
+    activeParsedKey: null,
+    userCollapsedAllParsed: false,
     parseDebounce: null,
     detail: { task: null, stack: [], files: [], source: '' },
     folders: [],
@@ -485,6 +487,8 @@
     clearTimeout(state.parseDebounce);
     state.linkCache.clear();
     state.torrentEntries = [];
+    state.activeParsedKey = null;
+    state.userCollapsedAllParsed = false;
     $('links-textarea').value = '';
     $('parsed-preview').classList.add('hidden');
     $('parsed-list').innerHTML = '';
@@ -715,6 +719,8 @@
     const list = $('parsed-list');
     const entries = getActiveAddEntries();
     if (!entries.length) {
+      state.activeParsedKey = null;
+      state.userCollapsedAllParsed = false;
       wrap.classList.add('hidden');
       list.innerHTML = '';
       updateSubmitCreateButton();
@@ -722,79 +728,112 @@
     }
     wrap.classList.remove('hidden');
 
-    list.innerHTML = entries.map((it) => {
+    // Preserve scroll position so checking files never jumps the view
+    const modalBody = $('add-modal-card')?.querySelector('.modal-body');
+    const prevModalScroll = modalBody ? modalBody.scrollTop : 0;
+    const prevSubList = list.querySelector('.subfiles-list');
+    const prevSubKey = prevSubList?.dataset?.key || '';
+    const prevSubScroll = prevSubList ? prevSubList.scrollTop : 0;
+
+    // Accordion rule: keep at most 1 multi-file task expanded at a time so multiple torrents stay clean & scannable
+    const expandable = entries.filter((e) => e.status === 'ready' && Array.isArray(e.sub_files) && e.sub_files.length > 1);
+    const activeStillValid = expandable.some((e) => e._key === state.activeParsedKey);
+    if (!activeStillValid) {
+      if (!state.userCollapsedAllParsed && expandable.length > 0) {
+        state.activeParsedKey = expandable[0]._key;
+      } else {
+        state.activeParsedKey = null;
+      }
+    }
+
+    list.innerHTML = entries.map((it, idx) => {
       const keyAttr = escapeHTML(it._key);
+      const idxBadge = `<span class="parsed-idx">#${idx + 1}</span>`;
       const tagClass = it._source === 'torrent' ? 'parsed-tag torrent' : (it.status === 'error' ? 'parsed-tag err' : 'parsed-tag');
       const tagText = it.status === 'error' ? '失败' : (it._source === 'torrent' ? '种子' : '链接');
 
       if (it.status === 'loading') {
-        return `<div class="parsed-card loading">
-          <div class="parsed-item">
-            <div class="parsed-item-left">
-              <span class="${tagClass}">${tagText}</span>
-              <span class="parsed-item-name" title="${escapeHTML(it._rawUrl || it.name)}">${escapeHTML(it.name || it._rawUrl)}</span>
-            </div>
-            <div class="parsed-item-actions">
-              <span class="hint">解析中…</span>
-              <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
+        return `<div class="parsed-card loading" data-card-key="${keyAttr}">
+          <div class="parsed-card-head">
+            <div class="parsed-item">
+              <div class="parsed-item-left">
+                ${idxBadge}
+                <span class="${tagClass}">${tagText}</span>
+                <span class="parsed-item-name" title="${escapeHTML(it._rawUrl || it.name)}">${escapeHTML(it.name || it._rawUrl)}</span>
+              </div>
+              <div class="parsed-item-actions">
+                <span class="hint">解析中…</span>
+                <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
+              </div>
             </div>
           </div>
         </div>`;
       }
 
       if (it.status === 'error') {
-        return `<div class="parsed-card err">
-          <div class="parsed-item">
-            <div class="parsed-item-left">
-              <span class="${tagClass}">失败</span>
-              <span class="parsed-item-name" title="${escapeHTML(it._rawUrl || it.name)}">${escapeHTML(it.name || it._rawUrl || it.url)}</span>
+        return `<div class="parsed-card err" data-card-key="${keyAttr}">
+          <div class="parsed-card-head">
+            <div class="parsed-item">
+              <div class="parsed-item-left">
+                ${idxBadge}
+                <span class="${tagClass}">失败</span>
+                <span class="parsed-item-name" title="${escapeHTML(it._rawUrl || it.name)}">${escapeHTML(it.name || it._rawUrl || it.url)}</span>
+              </div>
+              <div class="parsed-item-actions">
+                ${it._source === 'link' ? `<button type="button" class="btn btn-ghost btn-sm" data-retry-key="${keyAttr}">重试</button>` : ''}
+                <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
+              </div>
             </div>
-            <div class="parsed-item-actions">
-              ${it._source === 'link' ? `<button type="button" class="btn btn-ghost btn-sm" data-retry-key="${keyAttr}">重试</button>` : ''}
-              <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
-            </div>
+            <div class="parsed-item-summary err-msg">${escapeHTML(it.error || '解析失败')}</div>
           </div>
-          <div class="parsed-item-summary err-msg">${escapeHTML(it.error || '解析失败')}</div>
         </div>`;
       }
 
       const hasSub = Array.isArray(it.sub_files) && it.sub_files.length > 1;
+      const isExpanded = hasSub && it._key === state.activeParsedKey;
       const sum = itemSelectionSummary(it);
       const summaryLeft = hasSub
-        ? `已选 ${sum.selectedCount} / ${sum.totalCount} 个文件 · ${formatBytes(sum.selectedSize)}`
+        ? `${sum.isPartial
+            ? `<span class="parsed-partial">已筛选 ${sum.selectedCount} / ${sum.totalCount} 个文件</span>`
+            : `全选 ${sum.totalCount} 个文件`} · ${formatBytes(sum.selectedSize)}`
         : `单文件 · ${formatBytes(it.file_size)}`;
 
       let subHTML = '';
-      if (hasSub && it._expanded) {
+      if (isExpanded) {
         const treeNodes = buildSelectableTree(it);
         subHTML = `<div class="subfiles-panel">
           <div class="subfiles-toolbar">
-            <span class="hint">文件列表</span>
+            <span class="hint">文件列表（勾选需要下载的文件）</span>
             <div class="subfiles-toolbar-btns">
               <button type="button" class="btn btn-link btn-sm" data-sub-bulk="all" data-key="${keyAttr}">全选</button>
               <button type="button" class="btn btn-link btn-sm" data-sub-bulk="invert" data-key="${keyAttr}">反选</button>
               <button type="button" class="btn btn-link btn-sm" data-sub-bulk="video" data-key="${keyAttr}">仅视频</button>
             </div>
           </div>
-          <div class="subfiles-list">
+          <div class="subfiles-list" data-key="${keyAttr}">
             ${renderSelectableTreeRows(treeNodes, it, keyAttr, 0)}
           </div>
         </div>`;
       }
 
-      return `<div class="parsed-card">
-        <div class="parsed-item">
-          <div class="parsed-item-left">
-            <span class="${tagClass}">${tagText}</span>
-            <span class="parsed-item-name" title="${escapeHTML(it.name || it.file_name)}">${escapeHTML(it.name || it.file_name)}</span>
+      return `<div class="parsed-card ${isExpanded ? 'is-expanded' : ''}" data-card-key="${keyAttr}">
+        <div class="parsed-card-head ${hasSub ? 'is-expandable' : ''}" ${hasSub ? `data-toggle-sub="${keyAttr}"` : ''}>
+          <div class="parsed-item">
+            <div class="parsed-item-left">
+              ${idxBadge}
+              <span class="${tagClass}">${tagText}</span>
+              <span class="parsed-item-name" title="${escapeHTML(it.name || it.file_name)}">${escapeHTML(it.name || it.file_name)}</span>
+            </div>
+            <div class="parsed-item-actions">
+              ${hasSub
+                ? `<button type="button" class="btn btn-sm ${isExpanded ? 'btn-toggle-active' : 'btn-ghost'}" data-toggle-sub="${keyAttr}">${isExpanded ? '▾ 已展开' : `▸ 选文件 (${sum.totalCount})`}</button>`
+                : ''}
+              <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
+            </div>
           </div>
-          <div class="parsed-item-actions">
-            ${hasSub ? `<button type="button" class="btn btn-ghost btn-sm" data-toggle-sub="${keyAttr}">${it._expanded ? '收起 ▲' : '选文件 ▾'}</button>` : ''}
-            <button type="button" class="btn btn-link btn-sm" data-rm-key="${keyAttr}">移除</button>
+          <div class="parsed-item-summary">
+            <span>${summaryLeft}</span>
           </div>
-        </div>
-        <div class="parsed-item-summary">
-          <span>${summaryLeft}</span>
         </div>
         ${subHTML}
       </div>`;
@@ -803,6 +842,11 @@
     list.querySelectorAll('.subfold-check[data-indeterminate="1"]').forEach((cb) => {
       cb.indeterminate = true;
     });
+    if (prevSubKey && prevSubKey === state.activeParsedKey) {
+      const nextSubList = list.querySelector('.subfiles-list');
+      if (nextSubList) nextSubList.scrollTop = prevSubScroll;
+    }
+    if (modalBody) modalBody.scrollTop = prevModalScroll;
     updateSubmitCreateButton();
   }
 
@@ -1063,7 +1107,6 @@
       _rawUrl: rawUrl || raw.url || '',
       sub_files: subFiles,
       status: raw.error ? 'error' : 'ready',
-      _expanded: subFiles.length > 1,
     };
   }
 
@@ -1612,10 +1655,18 @@
     }
     const togBtn = e.target.closest('[data-toggle-sub]');
     if (togBtn) {
-      const it = findEntryByKey(togBtn.dataset.toggleSub);
-      if (it) {
-        it._expanded = !it._expanded;
-        renderParsedPreview();
+      const key = togBtn.dataset.toggleSub;
+      if (state.activeParsedKey === key) {
+        state.activeParsedKey = null;
+        state.userCollapsedAllParsed = true;
+      } else {
+        state.activeParsedKey = key;
+        state.userCollapsedAllParsed = false;
+      }
+      renderParsedPreview();
+      if (state.activeParsedKey) {
+        const card = [...$('parsed-list').querySelectorAll('.parsed-card')].find((el) => el.dataset.cardKey === key);
+        if (card) card.scrollIntoView({ block: 'nearest' });
       }
       return;
     }
